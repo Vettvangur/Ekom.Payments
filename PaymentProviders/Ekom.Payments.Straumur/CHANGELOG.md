@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.100](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v0.2.99...Ekom.Payments.Straumur-v0.2.100) (2026-12-07)
 
 - Retry verified checkout completion through a dedicated Core callback without replaying provider/global payment-success notifications. Claim payment acceptance and details atomically across concurrent requests.
 - Ignore refund and adjustment callbacks before payment writes. Preserve order context and both notification/completion failures when reporting errors.

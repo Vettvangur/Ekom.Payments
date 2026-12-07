@@ -78,8 +78,7 @@
           "path": "Ekom.Payments.Straumur.csproj",
           "xpath": "/Project/PropertyGroup/Version"
         }
-      ],
-      "release-as": "0.2.100"
+      ]
     },
     "PaymentProviders/Ekom.Payments.AltaPay": {
       "component": "Ekom.Payments.AltaPay",
