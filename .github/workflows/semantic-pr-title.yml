@@ -1,7 +1,8 @@
 name: semantic-pr-title
 
 on:
-  pull_request_target:
+  # Title validation only needs read access; no privileged target event is needed.
+  pull_request:
     types: [opened, edited, synchronize, reopened]
     branches: ["main"]
 
