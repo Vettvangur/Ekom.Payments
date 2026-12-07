@@ -48,3 +48,14 @@ Install the Ekom.Web package into your sites main project (contains wwwroot)
 ## Documentation
 
 [Link to documentation](https://vettvangur.gitbook.io/ekom/)
+
+
+### Straumur callback completion
+
+Straumur uses `Events.CheckoutCompletionAsync` for checkout completion, including verified redeliveries. The Ekom integration must register this handler before callbacks arrive. A missing handler returns an error before payment state is changed. Deploy the matching Ekom and Payments assemblies together; other providers retain their existing success-event flow.
+
+The payment's atomic `Paid` transition claims provider and global success notifications once. `SuccessEventArgs.CompletionHandledSeparately` tells the Ekom success subscriber to log acceptance without running completion there. Notifications are at most once: a process crash after the claim, or a failing subscriber, can leave notifications undelivered. They are not a durable delivery queue and callbacks must not replay them to recover external business effects.
+
+Checkout ownership conflicts can be retried by redelivering the verified gateway callback. Once fulfillment has started, a failure or interruption requires manual reconciliation; callbacks must not replay coupons or fulfillment subscribers. Completed attempts are acknowledged without repeating fulfillment. Refund and adjustment events do not update payment acceptance.
+
+The coordinated changes use `0.2.100-checkout-retry.1` for local validation. Before a production release, align Core and Straumur release versions, manifests, Ekom's Core dependency and lock files with the published packages. No package is published by building or testing these changes.

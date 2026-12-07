@@ -57,6 +57,7 @@ public class StraumurResponseController : ControllerBase
 
         if (straumurResp != null && ModelState.IsValid)
         {
+            OrderStatus? order = null;
             try
             {
                 _logger.LogDebug("Straumur Payment Response - ModelState.IsValid");
@@ -87,7 +88,7 @@ public class StraumurResponseController : ControllerBase
 
                 _logger.LogInformation("Straumur Payment Response - OrderID: " + orderId);
 
-                OrderStatus? order = await _orderService.GetAsync(orderId);
+                order = await _orderService.GetAsync(orderId);
                 if (order == null)
                 {
                     _logger.LogWarning("Straumur Payment Response - Unable to find order {OrderId}", orderId);
@@ -137,38 +138,57 @@ public class StraumurResponseController : ControllerBase
                 {
                     _logger.LogInformation("Straumur Payment Response - DigitalSignatureResponse Verified");
 
-                    if (await PaymentRowGuard.TryMarkPaidAsync(_dbFac, order))
+                    if (straumurResp.AdditionalData.EventType is not (PaymentEvent.Authorization or PaymentEvent.Capture or PaymentEvent.Tokenization))
+                        return Ok();
+
+                    Payments.Events.EnsureCheckoutCompletionHandler();
+
+                    // Claim payment acceptance atomically across concurrent callback requests.
+                    // Paid remains the one-time notification marker, not a completion receipt.
+                    bool firstDelivery;
+                    using (var db = _dbFac.GetDatabase())
                     {
-                        try
+                        await using var transaction = await db.BeginTransactionAsync().ConfigureAwait(false);
+                        firstDelivery = await db.OrderStatus.Where(x => x.UniqueId == order.UniqueId && !x.Paid)
+                            .Set(x => x.Paid, true).UpdateAsync().ConfigureAwait(false) == 1;
+                        if (firstDelivery)
                         {
-                            var paymentData = new PaymentData
+                            await db.InsertOrReplaceAsync(new PaymentData
                             {
                                 Id = order.UniqueId,
                                 Date = DateTime.Now,
                                 CardNumber = straumurResp.AdditionalData.CardNumber,
                                 CustomData = JsonConvert.SerializeObject(straumurResp),
                                 Amount = order.Amount.ToString(),
-                            };
-
-                            using var db = _dbFac.GetDatabase();
-                            await db.InsertOrReplaceAsync(paymentData);
+                            }).ConfigureAwait(false);
                         }
-                        catch (Exception ex)
-                        {
-                            _logger.LogError(ex, "Straumur Payment Response - Error saving payment data");
-                        }
-
-                        await Events.OnSuccessAsync(this, new SuccessEventArgs
-                        {
-                            OrderStatus = order,
-                        });
-
-                        _logger.LogInformation($"Straumur Payment Response - SUCCESS - Order ID: {order.UniqueId}");
+                        await transaction.CommitAsync().ConfigureAwait(false);
                     }
-                    else
+                    order.Paid = true;
+
+                    var success = new SuccessEventArgs { OrderStatus = order, CompletionHandledSeparately = true };
+                    try
                     {
-                        _logger.LogInformation($"Straumur Payment Response - SUCCESS - Previously validated");
+                        if (firstDelivery)
+                            await Events.OnSuccessAsync(this, success).ConfigureAwait(false);
                     }
+                    catch (Exception notificationFailure)
+                    {
+                        // Notification delivery must not prevent completion of an accepted payment.
+                        try
+                        {
+                            await Payments.Events.OnCheckoutCompletionAsync(this, success).ConfigureAwait(false);
+                        }
+                        catch (Exception completionFailure)
+                        {
+                            throw new AggregateException("Payment notification and checkout completion both failed.", notificationFailure, completionFailure);
+                        }
+                        throw;
+                    }
+                    // Repeated deliveries invoke only this guarded completion path.
+                    await Payments.Events.OnCheckoutCompletionAsync(this, success).ConfigureAwait(false);
+
+                    _logger.LogInformation("Straumur Payment Response - SUCCESS - Order ID: {OrderId}", order.UniqueId);
 
                     return Ok();
                 }
@@ -192,6 +212,7 @@ public class StraumurResponseController : ControllerBase
                 await Events.OnErrorAsync(this, new ErrorEventArgs
                 {
                     Exception = ex,
+                    OrderStatus = order,
                 });
 
                 if (_settings.SendEmailAlerts)
