@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.100](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments-v0.2.99...Ekom.Payments-v0.2.100) (2026-12-07)
 
 - Add the dedicated `CheckoutCompletionAsync` event and `SuccessEventArgs.CompletionHandledSeparately` flag so providers can retry guarded completion without replaying payment-success subscribers.
 

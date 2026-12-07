@@ -18,8 +18,7 @@
       "exclude-paths": [
         "PaymentProviders",
         "Tests"
-      ],
-      "release-as": "0.2.100"
+      ]
     },
     "PaymentProviders/Ekom.Payments.Valitor": {
       "component": "Ekom.Payments.Valitor",
