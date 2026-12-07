@@ -663,6 +663,7 @@ public sealed class CallbackVerificationTests
             f.Orders = new OrderService(f._settings, f);
             new AspNetCore.EnsureTablesExist(f, f._configuration, NullLogger<AspNetCore.EnsureTablesExist>.Instance).Create();
             Events.SuccessAsync += f.CompleteAsync;
+            Events.CheckoutCompletionAsync += f.RetryCompletionAsync;
             return Task.FromResult(f);
         }
 
@@ -770,7 +771,8 @@ public sealed class CallbackVerificationTests
             return http;
         }
 
-        Task CompleteAsync(object sender, SuccessEventArgs args) { Completions++; return Task.CompletedTask; }
+        Task CompleteAsync(object sender, SuccessEventArgs args) { if (!args.CompletionHandledSeparately) Completions++; return Task.CompletedTask; }
+        Task RetryCompletionAsync(object sender, SuccessEventArgs args) { Completions++; return Task.CompletedTask; }
 
         public void PopulatePaymentProviderProperties(
             PaymentSettings settings, string ppNodeName, object? customProperties, IEnumerable<PropertyInfo>? customPropertyList)
@@ -785,6 +787,7 @@ public sealed class CallbackVerificationTests
         public ValueTask DisposeAsync()
         {
             Events.SuccessAsync -= CompleteAsync;
+            Events.CheckoutCompletionAsync -= RetryCompletionAsync;
             File.Delete(_path);
             return ValueTask.CompletedTask;
         }
