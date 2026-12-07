@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.3](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Rapyd-v1.1.2...Ekom.Payments.Rapyd-v1.1.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* build Teya and Rapyd against Core 1.1.4 ([3f111e3](https://github.com/Vettvangur/Ekom.Payments/commit/3f111e39a81280a5588a52a1aecd7a133ccd73dc))
+* build Teya and Rapyd against Core 1.1.4 ([4ab0bda](https://github.com/Vettvangur/Ekom.Payments/commit/4ab0bdab214e1f0d81a4ffddc756fc8495b4840b))
+
 ## [1.1.2](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Rapyd-v1.1.1...Ekom.Payments.Rapyd-v1.1.2) (2026-11-19)
 
 
