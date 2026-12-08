@@ -24,8 +24,7 @@ cannot add order details to references already sent to Straumur.
 
 ## Deployment
 
-Publish and install the updated **Ekom.Payments.Core** for the exact legacy lookup
-and **Ekom.Payments.Straumur** for order-aware references and alerts. Updating only
-Straumur does not force an update to Core: its existing minimum Core dependency is
-unchanged so independent provider publishing continues to work. Consumers must
-explicitly update Core as well. No production payment is retried by this change.
+Straumur requires **Ekom.Payments.Core 1.1.6 or later**, which includes the exact
+legacy payment lookup. Updating to this Straumur release brings that minimum Core
+version transitively; consumers do not need a separate Core reference solely for
+this fix. No production payment is retried by this change.

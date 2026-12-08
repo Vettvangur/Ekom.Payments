@@ -9,7 +9,7 @@
         <PackageId>Ekom.Payments.Straumur</PackageId>
         <Version>1.1.2</Version>
         <!-- Minimum published Core version used when packaging this provider. -->
-        <CorePackageVersion>1.1.0</CorePackageVersion>
+        <CorePackageVersion>1.1.6</CorePackageVersion>
         <Title>Ekom Payments Straumur</Title>
         <Authors>Vettvangur</Authors>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
