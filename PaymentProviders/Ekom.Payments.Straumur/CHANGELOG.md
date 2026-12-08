@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.2...Ekom.Payments.Straumur-v1.1.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **straumur:** require Payments Core 1.1.6 ([#142](https://github.com/Vettvangur/Ekom.Payments/issues/142)) ([6d85aa7](https://github.com/Vettvangur/Ekom.Payments/commit/6d85aa7131a8f86d14383322b6889273d820cb23))
+
 ## [1.1.2](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.1...Ekom.Payments.Straumur-v1.1.2) (2026-12-08)
 
 
