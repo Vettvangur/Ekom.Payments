@@ -106,8 +106,8 @@ static class LegacyPaymentBridge
         var payment = await payments.GetAsync(paymentId).ConfigureAwait(false);
         if (payment != null) return payment;
 
-        var legacy = await legacyOrders.GetAsync(paymentId).ConfigureAwait(false);
-        // The legacy lookup also matches other columns; only the payment's own id counts.
+        var legacy = await legacyOrders.GetByPaymentIdAsync(paymentId).ConfigureAwait(false);
+        // Defend against custom service implementations returning an unrelated payment.
         if (legacy == null || legacy.UniqueId != paymentId) return null;
 
         payment = await ImportAsync(payments, legacy).ConfigureAwait(false);

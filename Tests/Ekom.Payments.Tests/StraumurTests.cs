@@ -3,6 +3,7 @@ using Ekom.Payments.Straumur;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -178,10 +179,36 @@ public sealed class StraumurTests
             new ConfigurationBuilder().Build()).RequestAsync(settings);
 
         var request = api.Request!.RootElement;
+        var orderHint = StraumurMerchantReference.ReadOrderHint(request.GetProperty("reference").GetString());
+        Assert.Equal("IS0001", orderHint.OrderNumber);
+        Assert.Equal(site.OrderId, orderHint.OrderId);
         Assert.Equal(expected, request.GetProperty("amount").GetInt32());
         var item = Assert.Single(request.GetProperty("items").EnumerateArray());
         Assert.Equal(expected, item.GetProperty("unitPrice").GetInt32());
         Assert.Equal(expected, item.GetProperty("amount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(500)]
+    public async Task OptionalItemNamesCannotPushOrderReferenceBeyondGatewayLimit(int titleLength)
+    {
+        var site = new ProviderTestSite();
+        using var api = new StraumurApi();
+        var settings = site.Settings(1990);
+        settings.Orders.First().Title = new string('x', titleLength);
+        settings.CustomSettings[typeof(StraumurSettings)] = new StraumurSettings
+        {
+            TerminalIdentifier = "terminal-1", ApiKey = "test-key", HmacKey = Key,
+            AddOrderToReference = "true", PaymentPageUrl = new Uri("https://straumur.example/api/v1/hostedcheckout"),
+        };
+        await new StraumurPayment(NullLogger<StraumurPayment>.Instance, site.Configuration, site, site.Payments, site, api,
+            new ConfigurationBuilder().Build()).RequestAsync(settings);
+        var reference = api.Request!.RootElement.GetProperty("reference").GetString()!;
+        Assert.True(reference.Length <= 200);
+        Assert.Equal("IS0001", StraumurMerchantReference.ReadOrderHint(reference).OrderNumber);
+        Assert.Equal(site.OrderId, StraumurMerchantReference.ReadOrderHint(reference).OrderId);
+        Assert.Equal(titleLength == 4, reference.StartsWith("xxxx;", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -195,6 +222,114 @@ public sealed class StraumurTests
         Assert.IsType<OkResult>(await Controller(site).Post(refund));
 
         Assert.Equal(19.99m, site.Payments.Recorded[^1].Amount);
+    }
+
+    [Fact]
+    public async Task LookupTimeoutAlertIdentifiesOrderWithoutAnotherDatabaseRead()
+    {
+        var site = new ProviderTestSite();
+        site.Configuration.SendEmailAlerts = true;
+        var failure = new TimeoutException("Database timed out");
+        site.LegacyOrders.LookupFailure = failure;
+        var paymentId = Guid.NewGuid();
+        var reference = StraumurMerchantReference.Create("IS0001", site.OrderId, paymentId);
+        var logger = new AlertLogger();
+        var controller = ProviderTestSite.WithRequest(new StraumurResponseController(
+            logger, site.Configuration, site.Payments, site.LegacyOrders, site));
+
+        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => controller.Post(
+            Event(paymentId, PaymentEvent.Authorization, merchantReference: reference))));
+
+        var mail = Assert.Single(site.SentMail);
+        Assert.Contains("Order IS0001 (unverified reference)", mail.Subject);
+        Assert.Contains(site.OrderId.ToString(), mail.Body);
+        Assert.Contains(paymentId.ToString(), mail.Subject);
+        Assert.Contains(logger.Messages, x => x.Contains("OrderNumber: IS0001") && x.Contains(site.OrderId.ToString())
+            && x.Contains("Unverified merchant reference"));
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task StoredOrderDetailsOverrideUntrustedReferenceInFailureAlert()
+    {
+        var site = new ProviderTestSite();
+        site.Configuration.SendEmailAlerts = true;
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
+        site.Payments.RecordFailures.Enqueue(new TimeoutException());
+        var reference = StraumurMerchantReference.Create("WRONG", Guid.NewGuid(), payment.PaymentId);
+        await Assert.ThrowsAsync<TimeoutException>(() => Controller(site).Post(
+            Event(payment.PaymentId, PaymentEvent.Authorization, merchantReference: reference)));
+        var mail = Assert.Single(site.SentMail);
+        Assert.Contains("Order IS0001", mail.Subject);
+        Assert.DoesNotContain("WRONG", mail.Subject);
+        Assert.Contains("Order context: Stored payment", mail.Body);
+    }
+
+    [Fact]
+    public async Task OldReferenceTimeoutExplainsHowToCorrelateThePayment()
+    {
+        var site = new ProviderTestSite();
+        site.Configuration.SendEmailAlerts = true;
+        site.LegacyOrders.LookupFailure = new TimeoutException();
+        var id = Guid.NewGuid();
+        await Assert.ThrowsAsync<TimeoutException>(() => Controller(site).Post(Event(id, PaymentEvent.Authorization)));
+        var mail = Assert.Single(site.SentMail);
+        Assert.Contains("Order unknown", mail.Subject);
+        Assert.Contains(id.ToString(), mail.Subject);
+        Assert.Contains("Search the payment request logs", mail.Body);
+    }
+
+    [Fact]
+    public async Task OrderAwareReferenceStillRequiresSignatureAndRecordsCaptureOnlyOnce()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
+        var response = Event(payment.PaymentId, PaymentEvent.Authorization,
+            merchantReference: StraumurMerchantReference.Create(payment.OrderNumber, site.OrderId, payment.PaymentId));
+        response.MerchantReference = response.MerchantReference!.Replace("IS0001", "FORGED");
+        Assert.IsNotType<OkResult>(await Controller(site).Post(response));
+        Assert.Empty(site.Payments.Recorded);
+        response.MerchantReference = response.MerchantReference.Replace("FORGED", "IS0001");
+        Assert.IsType<OkResult>(await Controller(site).Post(response));
+        Assert.IsType<OkResult>(await Controller(site).Post(response));
+        Assert.Single(site.Payments.Recorded);
+    }
+
+    [Theory]
+    [InlineData("IS0001")]
+    [InlineData("IS;001 / æð")]
+    [InlineData("")]
+    public void OrderReferencesRoundTrip(string number)
+    {
+        var orderId = Guid.NewGuid();
+        var paymentId = Guid.NewGuid();
+        var reference = StraumurMerchantReference.Create(number, orderId, paymentId);
+        var hint = StraumurMerchantReference.ReadOrderHint(reference);
+        Assert.Equal(string.IsNullOrEmpty(number) ? null : number, hint.OrderNumber);
+        Assert.Equal(orderId, hint.OrderId);
+        Assert.EndsWith(paymentId.ToString(), reference);
+        Assert.True(reference.Length <= 200);
+    }
+
+    [Fact]
+    public void OversizedNumberKeepsFullOrderIdAndControlCharactersAreNotUsedInAlerts()
+    {
+        var orderId = Guid.NewGuid();
+        var reference = StraumurMerchantReference.Create(new string('x', 300), orderId, Guid.NewGuid());
+        Assert.True(reference.Length <= 200);
+        Assert.Equal(orderId, StraumurMerchantReference.ReadOrderHint(reference).OrderId);
+        Assert.Null(StraumurMerchantReference.ReadOrderHint(reference).OrderNumber);
+        reference = StraumurMerchantReference.Create("IS0001\r\nInjected", orderId, Guid.NewGuid());
+        Assert.Null(StraumurMerchantReference.ReadOrderHint(reference).OrderNumber);
+    }
+
+    sealed class AlertLogger : ILogger<StraumurResponseController>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
     }
 
     static Task<OrderPayment> CreateAsync(ProviderTestSite site, StraumurSettings settings)

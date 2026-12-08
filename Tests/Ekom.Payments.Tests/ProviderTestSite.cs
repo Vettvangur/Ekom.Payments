@@ -82,13 +82,22 @@ sealed class ProviderTestSite : IUmbracoService, IHttpContextAccessor, IMailServ
         ProviderNode?.Invoke(customProperties);
     }
 
-    public Task SendAsync(MailMessage mailMessage) => Task.CompletedTask;
+    public List<MailMessage> SentMail { get; } = [];
+    public Task SendAsync(MailMessage mailMessage)
+    {
+        SentMail.Add(mailMessage);
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>The payment rows providers used before they recorded payments on the Ekom order.</summary>
 sealed class LegacyOrderRows : IOrderService
 {
     public List<OrderStatus> Rows { get; } = [];
+    public Exception? LookupFailure { get; set; }
+    public Task<OrderStatus?> GetByPaymentIdAsync(Guid id)
+        => LookupFailure != null ? Task.FromException<OrderStatus?>(LookupFailure)
+            : Task.FromResult(Rows.FirstOrDefault(x => x.UniqueId == id));
 
     public Task<OrderStatus?> GetAsync(Guid id)
         => Task.FromResult(Rows.FirstOrDefault(x => x.UniqueId == id || x.CustomData == id.ToString()));
