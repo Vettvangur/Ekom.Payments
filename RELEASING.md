@@ -43,7 +43,8 @@ change in each affected provider directory when a new package is required.
 
 Every group is on `1.1.x`. The providers were rebuilt on Ekom's order payments in `1.1.0` and need
 Ekom 1.2.0 or later; every provider declares `CorePackageVersion` `1.1.0`,
-except Teya and Rapyd, which need `1.1.4`: the first Core that lets those assembly names see its internals.
+except Teya and Rapyd, which need `1.1.4` (the first Core that lets those assembly names see its internals),
+and Straumur, which needs `1.1.6` for the exact legacy payment lookup.
 
 No group has a `release-as` line in `release-please-config.json`. To move a group to a new minor or
 major version, add `"release-as": "<version>"` to it, make sure the publishing workflow accepts that
