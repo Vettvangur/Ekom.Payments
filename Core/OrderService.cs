@@ -7,6 +7,15 @@ namespace Ekom.Payments;
 public interface IOrderService
 {
     Task<OrderStatus?> GetAsync(Guid id);
+
+    /// <summary>Finds only the payment's own ID, never an order ID stored in CustomData.</summary>
+    /// <remarks>The default preserves compatibility with custom legacy service implementations.</remarks>
+    async Task<OrderStatus?> GetByPaymentIdAsync(Guid paymentId)
+    {
+        var order = await GetAsync(paymentId).ConfigureAwait(false);
+        return order?.UniqueId == paymentId ? order : null;
+    }
+
     Task<OrderStatus?> GetByCustomAsync(string id);
     Task<OrderStatus> InsertAsync(decimal total,
         PaymentSettings paymentSettings,
@@ -47,6 +56,13 @@ class OrderService : IOrderService
         return await db.OrderStatus
             .Where(x => x.UniqueId == id || x.CustomData == id.ToString())
             .FirstOrDefaultAsync();
+    }
+
+    /// <summary>Uses the UniqueId index without the legacy CustomData fallback.</summary>
+    public async Task<OrderStatus?> GetByPaymentIdAsync(Guid paymentId)
+    {
+        await using var db = _dbFac.GetDatabase();
+        return await db.OrderStatus.FirstOrDefaultAsync(x => x.UniqueId == paymentId);
     }
 
     /// <summary>

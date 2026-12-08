@@ -58,6 +58,7 @@ public class StraumurResponseController : ControllerBase
         }
 
         OrderPayment? payment = null;
+        var orderHint = StraumurMerchantReference.ReadOrderHint(straumurResp.MerchantReference);
 
         try
         {
@@ -133,16 +134,28 @@ public class StraumurResponseController : ControllerBase
         }
         catch (Exception ex)
         {
+            var orderNumber = payment != null ? payment.OrderNumber : orderHint.OrderNumber;
+            var orderId = payment != null ? payment.OrderUniqueId : orderHint.OrderId;
+            var orderSource = payment != null ? "Stored payment" : "Unverified merchant reference";
+            var orderLabel = !string.IsNullOrWhiteSpace(orderNumber) ? orderNumber : orderId?.ToString() ?? "unknown";
+            var paymentLabel = TryGetPaymentId(straumurResp.MerchantReference, out var failedPaymentId) ? failedPaymentId.ToString() : "unknown";
+            var hintLabel = payment == null && orderLabel != "unknown" ? " (unverified reference)" : string.Empty;
+
             _logger.LogError(ex,
-                "Straumur Payment Response - Failed. OrderNumber: {OrderNumber} OrderId: {OrderUniqueId} PaymentReference: {PaymentReference}",
-                payment?.OrderNumber, payment?.OrderUniqueId, straumurResp.MerchantReference);
+                "Straumur Payment Response - Failed. OrderNumber: {OrderNumber} OrderId: {OrderUniqueId} PaymentReference: {PaymentReference} OrderContextSource: {OrderContextSource}",
+                orderNumber, orderId, straumurResp.MerchantReference, orderSource);
 
             if (_settings.SendEmailAlerts)
             {
+                var details = $"Order number: {orderNumber ?? "unknown"}\nOrder ID: {orderId?.ToString() ?? "unknown"}\nOrder context: {orderSource}";
+                if (orderLabel == "unknown")
+                    details += "\nThis older reference contains no order details. Search the payment request logs using the payment reference below.";
+
                 await _mailSvc.SendAsync(new System.Net.Mail.MailMessage
                 {
-                    Subject = $"Straumur Payment Response - Failed. Order {payment?.OrderNumber ?? "unknown"}, payment {straumurResp.MerchantReference}",
-                    Body = $"<p>Straumur Payment Response - Failed<p><br />{HttpContext.Request.GetDisplayUrl()}<br />" + ex.ToString() + "<br><br> " + Sanitized(straumurResp),
+                    Subject = $"Straumur Payment Response - Failed. Order {orderLabel}{hintLabel}, payment {paymentLabel}",
+                    Body = "<p>Straumur Payment Response - Failed</p><pre>" +
+                        System.Net.WebUtility.HtmlEncode(details + "\n" + HttpContext.Request.GetDisplayUrl() + "\n" + ex + "\n" + Sanitized(straumurResp)) + "</pre>",
                     IsBodyHtml = true,
                 });
             }
@@ -215,7 +228,7 @@ public class StraumurResponseController : ControllerBase
         }
     }
 
-    /// <summary>The merchant reference is the payment id, optionally prefixed with "item;item;".</summary>
+    /// <summary>Both old and order-aware references end with the payment ID.</summary>
     static bool TryGetPaymentId(string? merchantReference, out Guid paymentId)
     {
         paymentId = Guid.Empty;

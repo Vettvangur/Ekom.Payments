@@ -127,14 +127,16 @@ public class Payment : IPaymentProvider
                 items.Add(item);
             }
 
-            var reference = payment.PaymentId.ToString();
+            var reference = StraumurMerchantReference.Create(payment.OrderNumber, payment.OrderUniqueId, payment.PaymentId);
 
             if (straumurSettings.AddOrderToReference == "true")
             {
                 var referenceParts = new List<string>();
                 referenceParts.AddRange(items.Select(i => i.Name));
                 referenceParts.Add(reference);
-                reference = string.Join(";", referenceParts);
+                var referenceWithItems = string.Join(";", referenceParts);
+                // Preserve the identifiers if optional item names exceed Straumur's 200-character limit.
+                if (referenceWithItems.Length <= 200) reference = referenceWithItems;
             }
 
             var request = new PaymentRequest
