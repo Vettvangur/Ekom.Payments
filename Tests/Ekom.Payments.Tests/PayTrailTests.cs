@@ -1,6 +1,8 @@
 using Ekom.Models.Payments;
 using Ekom.Payments.PayTrail;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
+using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
@@ -182,6 +184,104 @@ public sealed class PayTrailTests
         Assert.Empty(site.Payments.Payments);
         Assert.Null(api.RequestUri);
         Assert.Throws<ArgumentException>(() => PayTrailHmacHelper.CalculateHmac(Secret, [], algorithm: "sha1"));
+    }
+
+    [Theory]
+    [InlineData(false, "ok")]
+    [InlineData(true, "ok")]
+    [InlineData(false, "fail")]
+    [InlineData(true, "fail")]
+    public async Task DeadlockIsRetriedWithoutChangingTheGatewayOutcome(bool callback, string status)
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site);
+        site.Payments.RecordFailures.Enqueue(SqlError(1205));
+        site.Payments.RecordFailures.Enqueue(SqlError(1205));
+
+        var result = await Controller(site, Signed(payment.PaymentId, status, "1990"), callback).Post();
+
+        Assert.Equal(3, site.Payments.RecordAttempts);
+        Assert.Equal(status == "ok" ? PaymentTransactionType.Captured : PaymentTransactionType.Failed,
+            Assert.Single(site.Payments.Recorded).Type);
+        if (callback) Assert.IsType<OkResult>(result);
+        else Assert.Contains(status == "ok" ? "/receipt" : "/cancel", Assert.IsType<RedirectResult>(result).Url);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExhaustedDeadlocksReturnServiceUnavailableAndLaterDeliveryCanSucceed(bool callback)
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site);
+        for (var i = 0; i < 4; i++) site.Payments.RecordFailures.Enqueue(SqlError(1205));
+        var parameters = Signed(payment.PaymentId, "ok", "1990");
+        var controller = Controller(site, parameters, callback);
+
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(await controller.Post()).StatusCode);
+        Assert.Equal("1", controller.Response.Headers.RetryAfter.ToString());
+        Assert.Equal(4, site.Payments.RecordAttempts);
+        Assert.Empty(site.Payments.Recorded);
+
+        Assert.IsType<OkResult>(await Controller(site, parameters, callback: true).Post());
+        Assert.Equal(PaymentTransactionType.Captured, Assert.Single(site.Payments.Recorded).Type);
+    }
+
+    [Fact]
+    public async Task DeadlockAfterCaptureDoesNotRecordAnotherCaptureOrFailure()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site);
+        site.Payments.FailureAfterRecording = SqlError(1205);
+        var parameters = Signed(payment.PaymentId, "ok", "1990");
+
+        Assert.IsType<RedirectResult>(await Controller(site, parameters).Post());
+        Assert.IsType<OkResult>(await Controller(site, parameters, callback: true).Post());
+        Assert.Equal(3, site.Payments.RecordAttempts);
+        Assert.Equal(PaymentTransactionType.Captured, Assert.Single(site.Payments.Recorded).Type);
+    }
+
+    [Fact]
+    public async Task OtherSqlErrorsAreNotRetried()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site);
+        var error = SqlError(-2);
+        site.Payments.RecordFailures.Enqueue(error);
+
+        Assert.Same(error, await Assert.ThrowsAsync<SqlException>(() =>
+            Controller(site, Signed(payment.PaymentId, "ok", "1990"), callback: true).Post()));
+        Assert.Equal(1, site.Payments.RecordAttempts);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task CancelledRequestDoesNotRecordOrRetry()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site);
+        var controller = Controller(site, Signed(payment.PaymentId, "ok", "1990"), callback: true);
+        controller.HttpContext.RequestAborted = new CancellationToken(canceled: true);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => controller.Post());
+        Assert.Equal(0, site.Payments.RecordAttempts);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    // SqlClient exposes no public factory for server errors. Construct real exceptions so the
+    // regression exercises the actual error-number filter rather than a test-only classifier.
+    static SqlException SqlError(int number)
+    {
+        var constructor = typeof(SqlError).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .First(x => x.GetParameters().Any(p => p.Name == "infoNumber"));
+        var arguments = constructor.GetParameters().Select(p => p.Name == "infoNumber" ? (object)number
+            : p.ParameterType == typeof(string) ? "test"
+            : p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType) : null).ToArray();
+        var error = (SqlError)constructor.Invoke(arguments);
+        var errors = (SqlErrorCollection)Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true)!;
+        typeof(SqlErrorCollection).GetMethod("Add", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(errors, [error]);
+        return (SqlException)typeof(SqlException).GetMethod("CreateException", BindingFlags.Static | BindingFlags.NonPublic,
+            null, [typeof(SqlErrorCollection), typeof(string)], null)!.Invoke(null, [errors, "test-version"])!;
     }
 
     static Task<OrderPayment> CreateAsync(ProviderTestSite site)

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Retry SQL Server deadlocks when recording callbacks without changing the verified payment outcome. Return HTTP 503 with Retry-After when retries are exhausted.
+
 ## [1.1.1](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.PayTrail-v1.1.0...Ekom.Payments.PayTrail-v1.1.1) (2026-11-18)
 
 

@@ -10,6 +10,10 @@ namespace Ekom.Payments.Tests;
 /// </summary>
 sealed class InMemoryOrderPayments : IOrderPayments
 {
+    public Queue<Exception> RecordFailures { get; } = new();
+    public int RecordAttempts { get; private set; }
+    public Exception? FailureAfterRecording { get; set; }
+
     readonly HashSet<string> _keys = new(StringComparer.Ordinal);
 
     public List<OrderPayment> Payments { get; } = [];
@@ -48,12 +52,16 @@ sealed class InMemoryOrderPayments : IOrderPayments
 
     public Task<PaymentRecordResult> RecordAsync(PaymentTransaction transaction, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        RecordAttempts++;
+        if (RecordFailures.TryDequeue(out var failure)) throw failure;
         if (Payments.All(x => x.PaymentId != transaction.PaymentId)) throw new InvalidOperationException("Unknown payment.");
         var key = string.IsNullOrWhiteSpace(transaction.IdempotencyKey)
             ? $"{transaction.PaymentId:N}:{transaction.Type}:{transaction.TransactionId}"
             : transaction.IdempotencyKey;
         var recorded = _keys.Add(key);
         if (recorded) Recorded.Add(transaction);
+        if (recorded && FailureAfterRecording is { } afterRecording) throw afterRecording;
         // Like Ekom: the transaction is stored first, completing the order's checkout comes after.
         if (recorded && FailCheckoutCompletion && transaction.Type == PaymentTransactionType.Captured)
             throw new InvalidOperationException("Simulated checkout failure");
