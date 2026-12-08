@@ -2,8 +2,10 @@ using Ekom.Models.Payments;
 using Ekom.Payments.Providers;
 using Ekom.Services;
 using Ekom.Payments.PayTrail.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using System.Net.Mail;
@@ -132,7 +134,7 @@ public class PayTrailResponseController : ControllerBase
                 }
 
                 // Recorded once per payment: PayTrail sends both a redirect and a server callback.
-                var result = await _payments.RecordAsync(transaction with
+                var result = await RecordWithDeadlockRetryAsync(transaction with
                 {
                     Amount = expectedOrderAmount,
                     IdempotencyKey = LegacyPaymentBridge.CaptureKey(payment.PaymentId),
@@ -155,7 +157,7 @@ public class PayTrailResponseController : ControllerBase
                 || callback.Status.Equals("delayed", StringComparison.InvariantCultureIgnoreCase);
             if (callback.Status.Equals("fail", StringComparison.InvariantCultureIgnoreCase))
             {
-                await _payments.RecordAsync(transaction with
+                await RecordWithDeadlockRetryAsync(transaction with
                 {
                     Type = PaymentTransactionType.Failed,
                     Message = "PayTrail reported the payment as failed",
@@ -186,6 +188,18 @@ public class PayTrailResponseController : ControllerBase
             var cancelUrl = Ekom.Payments.Helpers.PaymentsUriHelper.EnsureFullUri(paymentSettings.CancelUrl.ToString(), Request);
             return Redirect(cancelUrl.ToString());
         }
+        catch (SqlException ex) when (ex.Number == 1205)
+        {
+            // A database failure says nothing about the gateway's payment outcome.
+            _logger.LogError(ex, "PayTrail Payment Response - Database deadlock; delivery must be retried. " + PaymentLog.Template,
+                payment?.OrderNumber, payment?.OrderUniqueId, payment?.PaymentId);
+            Response.Headers.RetryAfter = "1";
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "PayTrail Payment Response - Failed. OrderNumber: {OrderNumber} OrderId: {OrderUniqueId} PaymentId: {PaymentId}",
@@ -203,6 +217,29 @@ public class PayTrailResponseController : ControllerBase
             }
 
             throw;
+        }
+    }
+
+    async Task<PaymentRecordResult> RecordWithDeadlockRetryAsync(PaymentTransaction transaction)
+    {
+        var ct = HttpContext.RequestAborted;
+        for (var attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                // Retry the whole operation with the same idempotency key. RecordAsync opens a new
+                // transaction, and also resumes checkout if a previous delivery already captured it.
+                return await _payments.RecordAsync(transaction, ct).ConfigureAwait(false);
+            }
+            catch (SqlException ex) when (ex.Number == 1205 && attempt < 4)
+            {
+                var delayMs = 100 * (1 << (attempt - 1)) + Random.Shared.Next(100);
+                _logger.LogWarning(ex,
+                    "PayTrail Payment Response - Retrying database deadlock. PaymentId: {PaymentId} Attempt: {Attempt} DelayMs: {DelayMs}",
+                    transaction.PaymentId, attempt, delayMs);
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
         }
     }
 
