@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.1...Ekom.Payments.Straumur-v1.1.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **payments:** use exact legacy lookup and identify Straumur orders ([#140](https://github.com/Vettvangur/Ekom.Payments/issues/140)) ([63be867](https://github.com/Vettvangur/Ekom.Payments/commit/63be8676d7e227041c394ebf15b846c5b50ea366))
+
 ## [1.1.1](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.0...Ekom.Payments.Straumur-v1.1.1) (2026-11-18)
 
 
