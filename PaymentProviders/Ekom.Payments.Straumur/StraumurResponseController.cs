@@ -124,6 +124,24 @@ public class StraumurResponseController : ControllerBase
                 return Ok();
             }
 
+            // Older requests may have stored a fractional ISK total. The signed amount
+            // also matters when a delayed capture is smaller than the authorization.
+            if (transaction.Type != PaymentTransactionType.Failed
+                && eventType is PaymentEvent.Authorization or PaymentEvent.Capture)
+            {
+                if (!string.Equals(straumurResp.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase)
+                    || !int.TryParse(straumurResp.Amount, NumberStyles.None, CultureInfo.InvariantCulture, out var minorUnits)
+                    || minorUnits <= 0)
+                {
+                    _logger.LogWarning(
+                        "Straumur Payment Response - Invalid amount or currency for {StraumurEvent}. " + PaymentLog.Template,
+                        eventType, payment.OrderNumber, payment.OrderUniqueId, payment.PaymentId);
+                    return BadRequest();
+                }
+
+                transaction = transaction with { Amount = StraumurAmount.FromMinorUnits(minorUnits) };
+            }
+
             var result = await _payments.RecordAsync(transaction);
 
             _logger.LogInformation(

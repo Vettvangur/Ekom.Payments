@@ -1,9 +1,11 @@
+using Ekom.Models.Orders;
 using Ekom.Models.Payments;
 using Ekom.Payments.Straumur;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -97,8 +99,10 @@ public sealed class StraumurTests
         Assert.IsType<OkResult>(await Controller(site).Post(Event(payment.PaymentId, PaymentEvent.Authorization)));
         Assert.Empty(site.Payments.Recorded);
 
-        Assert.IsType<OkResult>(await Controller(site).Post(Event(payment.PaymentId, PaymentEvent.Tokenization)));
-        Assert.Equal(PaymentTransactionType.Captured, Assert.Single(site.Payments.Recorded).Type);
+        // Card registration itself carries no charge. The tokenization event confirms the stored payment.
+        var amount = model == RecurringProccessingModel.CardOnFile ? "0" : "199000";
+        Assert.IsType<OkResult>(await Controller(site).Post(Event(payment.PaymentId, PaymentEvent.Tokenization, amount: amount)));
+        Assert.Equal(1990m, Assert.Single(site.Payments.Captures(payment.PaymentId)).Amount);
     }
 
     [Fact]
@@ -158,6 +162,8 @@ public sealed class StraumurTests
 
     [Theory]
     [InlineData("ISK", 1990, 199000)]
+    [InlineData("ISK", 1234.60, 123500)]
+    [InlineData("ISK", 19.49, 1900)]
     [InlineData("ISK", 19.99, 2000)]
     [InlineData("ISK", 19.5, 2000)]
     [InlineData("EUR", 19.99, 1999)]
@@ -186,6 +192,67 @@ public sealed class StraumurTests
         var item = Assert.Single(request.GetProperty("items").EnumerateArray());
         Assert.Equal(expected, item.GetProperty("unitPrice").GetInt32());
         Assert.Equal(expected, item.GetProperty("amount").GetInt32());
+
+        var payment = Assert.Single(site.Payments.Payments);
+        var expectedAmount = expected / 100m;
+        Assert.Equal(expectedAmount, payment.Amount);
+        var authorization = Event(payment.PaymentId, PaymentEvent.Authorization,
+            amount: expected.ToString(CultureInfo.InvariantCulture), currency: currency);
+        Assert.IsType<OkResult>(await Controller(site).Post(authorization));
+        Assert.Equal(expectedAmount, Assert.Single(site.Payments.Captures(payment.PaymentId)).Amount);
+    }
+
+    [Fact]
+    public async Task SignedAuthorizationForAnOlderFractionalIskRequestPaysTheWholeOrder()
+    {
+        var site = new ProviderTestSite();
+        var payment = await site.Payments.CreateAsync(site.Settings(1234.60m), StraumurPayment._ppNodeName,
+            1234.60m, new StraumurSettings { HmacKey = Key });
+
+        var response = Event(payment.PaymentId, PaymentEvent.Authorization, amount: "123500");
+        Assert.IsType<OkResult>(await Controller(site).Post(response));
+        Assert.IsType<OkResult>(await Controller(site).Post(response));
+
+        var capture = Assert.Single(site.Payments.Captures(payment.PaymentId));
+        Assert.Equal(1235m, capture.Amount);
+        var row = new OrderPaymentTransaction { Type = capture.Type, Amount = Assert.IsType<decimal>(capture.Amount) };
+        Assert.Equal(PaymentStatus.Paid, PaymentStatusCalculator.Calculate([row], 1235m));
+    }
+
+    [Fact]
+    public async Task DelayedAuthorizationAndPartialCaptureEachUseTheirSignedAmount()
+    {
+        var site = new ProviderTestSite();
+        var settings = site.Settings(19.995m);
+        settings.Currency = "EUR";
+        var payment = await site.Payments.CreateAsync(settings, StraumurPayment._ppNodeName,
+            19.995m, new StraumurSettings { HmacKey = Key, UseDelayedCapture = true });
+
+        Assert.IsType<OkResult>(await Controller(site).Post(Event(payment.PaymentId,
+            PaymentEvent.Authorization, amount: "2000", currency: "EUR")));
+        Assert.IsType<OkResult>(await Controller(site).Post(Event(payment.PaymentId,
+            PaymentEvent.Capture, amount: "1234", currency: "EUR")));
+
+        Assert.Equal(20m, site.Payments.Recorded[0].Amount);
+        var capture = Assert.Single(site.Payments.Captures(payment.PaymentId));
+        Assert.Equal(12.34m, capture.Amount);
+        var row = new OrderPaymentTransaction { Type = capture.Type, Amount = Assert.IsType<decimal>(capture.Amount) };
+        Assert.Equal(PaymentStatus.PartiallyPaid, PaymentStatusCalculator.Calculate([row], 20m));
+    }
+
+    [Theory]
+    [InlineData("notanamount", "ISK")]
+    [InlineData("-100", "ISK")]
+    [InlineData("0", "ISK")]
+    [InlineData("199000", "EUR")]
+    public async Task InvalidSignedCaptureCannotRecordTheRequestedAmount(string amount, string currency)
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
+
+        var response = Event(payment.PaymentId, PaymentEvent.Capture, amount: amount, currency: currency);
+        Assert.IsType<BadRequestResult>(await Controller(site).Post(response));
+        Assert.Empty(site.Payments.Recorded);
     }
 
     [Theory]
