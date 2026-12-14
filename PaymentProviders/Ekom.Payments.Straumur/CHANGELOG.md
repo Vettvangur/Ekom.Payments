@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.4](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.3...Ekom.Payments.Straumur-v1.1.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **straumur:** prevent fractional ISK totals from leaving fully paid orders PartiallyPaid ([9644510](https://github.com/Vettvangur/Ekom.Payments/commit/9644510b8dd8935281fb1377a54b3bbcfa98ac33))
+* **straumur:** record the rounded checkout total and signed payment amounts ([542df96](https://github.com/Vettvangur/Ekom.Payments/commit/542df96baff70de272798b74840e1ba804a5e4de))
+
 ## [1.1.3](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.2...Ekom.Payments.Straumur-v1.1.3) (2026-12-08)
 
 
