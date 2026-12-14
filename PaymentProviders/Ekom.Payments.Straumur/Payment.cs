@@ -78,7 +78,10 @@ public class Payment : IPaymentProvider
                 straumurSettings,
                 StraumurSettings.Properties);
 
-            var total = paymentSettings.Orders.Sum(x => x.GrandTotal);
+            // Store the same rounded total we send to Straumur, including whole ISK amounts.
+            var minorUnits = StraumurAmount.ToMinorUnits(
+                paymentSettings.Orders.Sum(x => x.GrandTotal), paymentSettings.Currency);
+            var total = StraumurAmount.FromMinorUnits(minorUnits);
 
             ArgumentNullException.ThrowIfNull(straumurSettings.PaymentPageUrl);
             
@@ -144,7 +147,7 @@ public class Payment : IPaymentProvider
                 TerminalIdentifier = straumurSettings.TerminalIdentifier,
                 Reference = reference,
                 Currency = paymentSettings.Currency,
-                Amount = StraumurAmount.ToMinorUnits(total, paymentSettings.Currency),
+                Amount = minorUnits,
                 ReturnUrl = paymentSettings.SuccessUrl.ToString(),
                 Culture = ParseSupportedLanguages(paymentSettings.Language),
                 ExpiresAt = expiresAt,
@@ -173,7 +176,7 @@ public class Payment : IPaymentProvider
                     TerminalIdentifier = straumurSettings.TerminalIdentifier,
                     Reference = reference,
                     Currency = paymentSettings.Currency,
-                    Amount = StraumurAmount.ToMinorUnits(total, paymentSettings.Currency),
+                    Amount = minorUnits,
                     ReturnUrl = paymentSettings.SuccessUrl.ToString(),
                     Culture = ParseSupportedLanguages(paymentSettings.Language),
                     ExpiresAt = expiresAt,
