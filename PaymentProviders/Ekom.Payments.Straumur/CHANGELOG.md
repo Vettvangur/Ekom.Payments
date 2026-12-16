@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.5](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.4...Ekom.Payments.Straumur-v1.1.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **straumur:** send expiresAt with three fraction digits ([#146](https://github.com/Vettvangur/Ekom.Payments/issues/146)) ([55250e6](https://github.com/Vettvangur/Ekom.Payments/commit/55250e640384e8ae929995a74a3bbb00eae464af))
+
 ## [1.1.4](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.3...Ekom.Payments.Straumur-v1.1.4) (2026-12-14)
 
 
