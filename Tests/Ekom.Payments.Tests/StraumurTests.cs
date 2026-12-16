@@ -255,6 +255,49 @@ public sealed class StraumurTests
         Assert.Empty(site.Payments.Recorded);
     }
 
+    /// <summary>
+    /// Straumur refuses an expiry with fewer than three fraction digits, which is what the default
+    /// serialisation writes whenever the milliseconds end in zero.
+    /// </summary>
+    [Theory]
+    [InlineData(940, "2026-12-15T13:05:43.940Z")]
+    [InlineData(90, "2026-12-15T13:05:43.090Z")]
+    [InlineData(500, "2026-12-15T13:05:43.500Z")]
+    [InlineData(0, "2026-12-15T13:05:43.000Z")]
+    [InlineData(557, "2026-12-15T13:05:43.557Z")]
+    public void ExpiryIsSentWithThreeFractionDigits(int milliseconds, string expected)
+    {
+        var request = new PaymentRequest { ExpiresAt = new DateTime(2026, 12, 15, 13, 5, 43, milliseconds, DateTimeKind.Utc) };
+
+        // The options PostAsJsonAsync sends the request with.
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        Assert.Equal(expected, json.RootElement.GetProperty("expiresAt").GetString());
+    }
+
+    [Fact]
+    public async Task RequestSendsTheCheckoutExpiryInStraumursFormatOnlyWhenConfigured()
+    {
+        var site = new ProviderTestSite();
+        using var api = new StraumurApi();
+        var straumur = new StraumurSettings
+        {
+            TerminalIdentifier = "terminal-1", ApiKey = "straumur-test-api-key", HmacKey = Key,
+            PaymentPageUrl = new Uri("https://straumur.example/api/v1/hostedcheckout"),
+        };
+        var settings = site.Settings(1990m);
+        settings.CustomSettings[typeof(StraumurSettings)] = straumur;
+        var provider = new StraumurPayment(NullLogger<StraumurPayment>.Instance, site.Configuration, site, site.Payments, site, api,
+            new ConfigurationBuilder().Build());
+
+        await provider.RequestAsync(settings);
+        Assert.False(api.Request!.RootElement.TryGetProperty("expiresAt", out _));
+
+        straumur.CheckoutExpiresInMinutes = 5;
+        await provider.RequestAsync(settings);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", api.Request!.RootElement.GetProperty("expiresAt").GetString());
+    }
+
     [Theory]
     [InlineData(4)]
     [InlineData(500)]

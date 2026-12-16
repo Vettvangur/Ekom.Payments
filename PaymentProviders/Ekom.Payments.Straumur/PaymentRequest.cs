@@ -55,6 +55,7 @@ public class PaymentRequest
     /// The UTC date and time after which the hosted checkout can no longer be completed.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(StraumurDateTimeConverter))]
     public DateTime? ExpiresAt { get; set; }
 
     public List<Item> Items { get; set; }
