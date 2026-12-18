@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.9](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments-v1.1.8...Ekom.Payments-v1.1.9) (2026-12-18)
+
+
+### Features
+
+* **teya:** add hosted checkout with verified payment recovery ([dd5b673](https://github.com/Vettvangur/Ekom.Payments/commit/dd5b673ec9d2186532d63af4f7728678e9f0a7cb))
+
 ## [1.1.8](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments-v1.1.7...Ekom.Payments-v1.1.8) (2026-12-18)
 
 
