@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.8](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments-v1.1.7...Ekom.Payments-v1.1.8) (2026-12-18)
+
+
+### Features
+
+* **core:** share capture idempotency with Teya Hosted Checkout ([4c23f37](https://github.com/Vettvangur/Ekom.Payments/commit/4c23f37859f153b3b0fb5da702863eb4fad2e5ec))
+* **core:** share capture idempotency with Teya Hosted Checkout ([077e176](https://github.com/Vettvangur/Ekom.Payments/commit/077e1766955e76b1596d92f109a4187781cbb6cc))
+
 ## [1.1.7](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments-v1.1.6...Ekom.Payments-v1.1.7) (2026-12-08)
 
 
