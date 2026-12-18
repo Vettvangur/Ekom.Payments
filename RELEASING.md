@@ -11,7 +11,7 @@ workflow, `publish-ekom-payments.yml`. Release groups are defined in
   packages no longer exist: Ekom owns what they did.
 - Every package requires the Ekom version in `EkomVersion` (`Directory.Build.props`).
   Release Ekom first, then set `EkomVersion` to that release before publishing here.
-- Each of the ten published providers has its own version in its project file,
+- Each provider has its own version in its project file,
   release-please manifest entry, changelog, and tag. For example,
   `Ekom.Payments.Netgiro-v1.0.0` publishes only Netgiro.
 - All pending releases share one release PR, `chore: release main`. It lists every
@@ -42,9 +42,15 @@ change in each affected provider directory when a new package is required.
 ## Version line
 
 Every group is on `1.1.x`. The providers were rebuilt on Ekom's order payments in `1.1.0` and need
-Ekom 1.2.0 or later; every provider declares `CorePackageVersion` `1.1.0`,
-except Teya and Rapyd, which need `1.1.4` (the first Core that lets those assembly names see its internals),
-and Straumur, which needs `1.1.6` for the exact legacy payment lookup.
+Ekom 1.2.0 or later. The default minimum Core version is `1.1.0`. Teya and Rapyd need
+`1.1.4` for internal access and Straumur needs `1.1.6` for the exact legacy payment lookup.
+
+For the first Hosted Checkout release, publish the Core commit granting internal access to `Ekom.Payments.Teya.Hosted.Checkout`
+before merging the provider commit. Its expected minimum Core version is `1.1.8`.
+If a different version ships that change, update the provider's `CorePackageVersion`
+before release. Verify the package with `UsePublishedCore=true` and confirm the
+NuGet trusted publishing policy covers the dotted package ID. The release tag is
+`Ekom.Payments.Teya.Hosted.Checkout-v1.1.x` with the matching manifest patch number.
 
 No group has a `release-as` line in `release-please-config.json`. To move a group to a new minor or
 major version, add `"release-as": "<version>"` to it, make sure the publishing workflow accepts that

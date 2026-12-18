@@ -23,7 +23,8 @@ Each gateway is one NuGet package. A package sends the customer to the gateway, 
 | --- | --- | --- | --- | --- |
 | Stripe | Card and other methods, on Stripe's hosted Checkout page | [`Ekom.Payments.Stripe`](https://www.nuget.org/packages/Ekom.Payments.Stripe/) | `stripe` | [Stripe](https://vettvangur.gitbook.io/ekom/payments/stripe) |
 | PayPal | PayPal account, approved on PayPal's site | [`Ekom.Payments.PayPal`](https://www.nuget.org/packages/Ekom.Payments.PayPal/) | `payPal` | [PayPal](https://vettvangur.gitbook.io/ekom/payments/paypal) |
-| Teya (formerly Borgun) | Card, on Teya's hosted payment page | [`Ekom.Payments.Teya`](https://www.nuget.org/packages/Ekom.Payments.Teya/) | `borgun` | [Teya](https://vettvangur.gitbook.io/ekom/payments/borgun) |
+| Teya Hosted Checkout | Card on Teya's new checkout page | [`Ekom.Payments.Teya.Hosted.Checkout`](https://www.nuget.org/packages/Ekom.Payments.Teya.Hosted.Checkout/) | `teyaHostedCheckout` | [Setup and migration](PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout/README.md) |
+| Teya (formerly Borgun) | Card on SecurePay | [`Ekom.Payments.Teya`](https://www.nuget.org/packages/Ekom.Payments.Teya/) | `borgun` | [Teya](https://vettvangur.gitbook.io/ekom/payments/borgun) |
 | Rapyd (formerly Valitor) | Card or card loan, on Rapyd's hosted payment page | [`Ekom.Payments.Rapyd`](https://www.nuget.org/packages/Ekom.Payments.Rapyd/) | `valitor` | [Rapyd](https://vettvangur.gitbook.io/ekom/payments/valitor) |
 | Straumur | Card, on Straumur's hosted checkout page | [`Ekom.Payments.Straumur`](https://www.nuget.org/packages/Ekom.Payments.Straumur/) | `straumur` | [Straumur](https://vettvangur.gitbook.io/ekom/payments/straumur) |
 | Netgiro | Pay later, on Netgiro's payment page | [`Ekom.Payments.Netgiro`](https://www.nuget.org/packages/Ekom.Payments.Netgiro/) | `netgiro` | [Netgiro](https://vettvangur.gitbook.io/ekom/payments/netgiro) |

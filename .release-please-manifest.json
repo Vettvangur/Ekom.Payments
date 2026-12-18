@@ -9,5 +9,6 @@
   "PaymentProviders/Ekom.Payments.PayTrail": "1.1.2",
   "PaymentProviders/Ekom.Payments.TeyaConsumerloans": "1.1.1",
   "PaymentProviders/Ekom.Payments.Stripe": "1.1.1",
-  "PaymentProviders/Ekom.Payments.PayPal": "1.1.1"
+  "PaymentProviders/Ekom.Payments.PayPal": "1.1.1",
+  "PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout": "1.1.0"
 }

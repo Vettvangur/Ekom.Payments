@@ -75,5 +75,12 @@
     "projects": [
       "PaymentProviders/Ekom.Payments.PayPal/Ekom.Payments.PayPal.csproj"
     ]
+  },
+  "Ekom.Payments.Teya.Hosted.Checkout": {
+    "path": "PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout",
+    "version-file": "PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout/Ekom.Payments.Teya.Hosted.Checkout.csproj",
+    "projects": [
+      "PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout/Ekom.Payments.Teya.Hosted.Checkout.csproj"
+    ]
   }
 }

@@ -14,6 +14,7 @@
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.AltaPay/Ekom.Payments.AltaPay.csproj" />
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.AsynchronousExample/Ekom.Payments.AsynchronousExample.csproj" />
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.Teya/Ekom.Payments.Teya.csproj" />
+    <ProjectReference Include="../../PaymentProviders/Ekom.Payments.Teya.Hosted.Checkout/Ekom.Payments.Teya.Hosted.Checkout.csproj" />
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.Netgiro/Ekom.Payments.Netgiro.csproj" />
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.PayPal/Ekom.Payments.PayPal.csproj" />
     <ProjectReference Include="../../PaymentProviders/Ekom.Payments.PayTrail/Ekom.Payments.PayTrail.csproj" />
