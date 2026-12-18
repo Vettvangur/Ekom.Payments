@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,13 +75,20 @@ class ReleaseValidationTests(unittest.TestCase):
         self.assertIn('manifest=0.2.999', result.stderr)
 
     def test_provider_package_and_core_dependency_validation(self):
-        component = 'Ekom.Payments.TeyaConsumerloans'
+        self.check_package('Ekom.Payments.TeyaConsumerloans')
+
+    def test_dotted_provider_package_and_core_dependency_validation(self):
+        self.check_package('Ekom.Payments.Teya.Hosted.Checkout')
+
+    def check_package(self, component):
         version = self.manifest[self.groups[component]['path']]
         artifacts = self.root / 'artifacts'
         artifacts.mkdir()
         self.script.write_text(step_script('Verify package versions and internal dependencies'))
         (artifacts / f'{component}.{version}.snupkg').touch()
-        for dependency, succeeds in [('0.2.97', True), ('0.2.999', False)]:
+        project = ROOT / self.groups[component]['version-file']
+        core_version = ET.parse(project).findtext('PropertyGroup/CorePackageVersion')
+        for dependency, succeeds in [(core_version, True), ('0.2.999', False)]:
             with self.subTest(dependency=dependency):
                 with zipfile.ZipFile(artifacts / f'{component}.{version}.nupkg', 'w') as package:
                     package.writestr(component + '.nuspec',
