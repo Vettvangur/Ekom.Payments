@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
+using System.Data.Common;
 using System.Globalization;
 
 namespace Ekom.Payments.Straumur;
@@ -25,6 +26,7 @@ public class StraumurResponseController : ControllerBase
     readonly IOrderService _legacyOrders;
     readonly IMailService _mailSvc;
     readonly IConfiguration? _configuration;
+    readonly IDatabaseFactory? _databaseFactory;
 
     /// <summary>
     /// ctor
@@ -35,7 +37,8 @@ public class StraumurResponseController : ControllerBase
         IOrderPayments payments,
         IOrderService legacyOrders,
         IMailService mailSvc,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IDatabaseFactory? databaseFactory = null)
     {
         _logger = logger;
         _settings = settings;
@@ -43,6 +46,7 @@ public class StraumurResponseController : ControllerBase
         _legacyOrders = legacyOrders;
         _mailSvc = mailSvc;
         _configuration = configuration;
+        _databaseFactory = databaseFactory;
     }
 
     /// <summary>
@@ -67,29 +71,44 @@ public class StraumurResponseController : ControllerBase
         try
         {
             if (!TryGetPaymentId(straumurResp.MerchantReference, out var paymentId))
-            {
-                _logger.LogWarning("Straumur Payment Response - MerchantReference has no payment id");
+                return await ReceiveUnmatchedAsync(straumurResp, null);
 
-                return BadRequest();
-            }
-
-            // Until the payment is loaded its id is all we know.
             _logger.LogInformation("Straumur Payment Response - Start. PaymentId: {PaymentId}", paymentId);
-
-            payment = await LegacyPaymentBridge.GetOrImportAsync(_payments, _legacyOrders, paymentId);
+            payment = await _payments.GetAsync(paymentId);
             if (payment == null)
             {
-                _logger.LogWarning("Straumur Payment Response - Unable to find payment. PaymentId: {PaymentId}", paymentId);
+                // Importing a paid legacy row can complete an order. Verify its ownership and signature first.
+                var legacy = await _legacyOrders.GetByPaymentIdAsync(paymentId);
+                if (legacy == null || legacy.UniqueId != paymentId)
+                    return await ReceiveUnmatchedAsync(straumurResp, paymentId);
 
-                return NotFound();
+                if (!PaymentRowGuard.TryGetProvider(legacy, out var provider))
+                {
+                    _logger.LogError("Straumur Payment Response - Invalid legacy provider data. PaymentId: {PaymentId}", paymentId);
+                    return StatusCode(503);
+                }
+                if (provider != null && !string.Equals(provider, Payment._ppNodeName, StringComparison.OrdinalIgnoreCase))
+                    return await ReceiveUnmatchedAsync(straumurResp, paymentId);
+
+                var stored = JsonConvert.DeserializeObject<StraumurSettings>(legacy.EkomPaymentProviderData!);
+                if (stored == null || string.IsNullOrWhiteSpace(stored.HmacKey))
+                {
+                    _logger.LogError("Straumur Payment Response - Missing legacy HMAC key. PaymentId: {PaymentId}", paymentId);
+                    return StatusCode(503);
+                }
+                if (!HasValidSignature(stored, straumurResp, provider != null, () => legacy.EkomPaymentSettings))
+                {
+                    _logger.LogWarning("Straumur Payment Response - Invalid legacy signature. PaymentId: {PaymentId}", paymentId);
+                    return StatusCode(403);
+                }
+
+                payment = await LegacyPaymentBridge.GetOrImportAsync(_payments, _legacyOrders, paymentId);
+                if (payment == null)
+                    return StatusCode(503);
             }
 
             if (!PaymentRowGuard.BelongsTo(payment, Payment._ppNodeName))
-            {
-                _logger.LogWarning("Straumur Payment Response - Not a Straumur payment. PaymentId: {PaymentId}", paymentId);
-
-                return NotFound();
-            }
+                return await ReceiveUnmatchedAsync(straumurResp, paymentId);
 
             using var scope = PaymentLog.BeginScope(_logger, payment);
 
@@ -102,16 +121,16 @@ public class StraumurResponseController : ControllerBase
                     "Straumur Payment Response - No Straumur HMAC key, unable to verify. " + PaymentLog.Template,
                     payment.OrderNumber, payment.OrderUniqueId, payment.PaymentId);
 
-                return StatusCode(500);
+                return StatusCode(503);
             }
 
-            if (!HasValidSignature(payment, straumurSettings, straumurResp))
+            if (!HasValidSignature(straumurSettings, straumurResp, payment.BelongsTo(Payment._ppNodeName), payment.GetPaymentSettings))
             {
                 _logger.LogError(
                     "Straumur Payment Response - Failed signature verification. " + PaymentLog.Template,
                     payment.OrderNumber, payment.OrderUniqueId, payment.PaymentId);
 
-                return StatusCode(500);
+                return StatusCode(403);
             }
 
             var eventType = straumurResp.AdditionalData?.EventType ?? PaymentEvent.Authorization;
@@ -180,21 +199,64 @@ public class StraumurResponseController : ControllerBase
                 });
             }
 
+            if (ex is DbException or TimeoutException)
+                return StatusCode(503);
+
             throw;
         }
     }
 
+    async Task<IActionResult> ReceiveUnmatchedAsync(Response response, Guid? paymentId)
+    {
+        // No checkout can identify a shop here. Never try arbitrary provider keys or use an order hint.
+        var key = _configuration?[$"Ekom:Payments:{Payment._ppNodeName}:hmacKey"];
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            _logger.LogError("Straumur Payment Response - Missing webhook key for unmatched payment. PaymentId: {PaymentId}", paymentId);
+            return StatusCode(503);
+        }
+
+        if (!MatchesSignature(response, key))
+        {
+            _logger.LogWarning("Straumur Payment Response - Invalid signature for unmatched payment. PaymentId: {PaymentId}", paymentId);
+            return StatusCode(403);
+        }
+
+        if (string.IsNullOrWhiteSpace(response.PayfacReference))
+            return BadRequest();
+
+        try
+        {
+            if (_databaseFactory == null)
+                throw new InvalidOperationException("Straumur webhook storage is unavailable.");
+
+            await UnmatchedWebhook.SaveAsync(_databaseFactory, paymentId, response);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Straumur Payment Response - Unable to save unmatched webhook. PaymentId: {PaymentId} PayfacReference: {PayfacReference}",
+                paymentId, response.PayfacReference);
+            return StatusCode(503);
+        }
+
+        _logger.LogWarning(
+            "Straumur Payment Response - Unmatched webhook saved for review. PaymentId: {PaymentId} PayfacReference: {PayfacReference} Event: {StraumurEvent}",
+            paymentId, response.PayfacReference, response.AdditionalData?.EventType);
+        return Ok();
+    }
+
     // A later event (e.g. a refund) can be signed after the webhook key has rotated.
     // Only use the current key for the same provider and configuration as checkout.
-    bool HasValidSignature(OrderPayment payment, StraumurSettings stored, Response response)
+    bool HasValidSignature(StraumurSettings stored, Response response, bool stamped, Func<PaymentSettings?> getSettings)
     {
         if (MatchesSignature(response, stored.HmacKey))
             return true;
 
-        if (_configuration == null || !payment.BelongsTo(Payment._ppNodeName))
+        if (_configuration == null || !stamped)
             return false;
 
-        var settings = payment.GetPaymentSettings();
+        var settings = getSettings();
         if (settings == null)
             return false;
 
