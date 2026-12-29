@@ -4,6 +4,7 @@ using Ekom.Payments.Providers;
 using Ekom.Services;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using System.Globalization;
@@ -23,6 +24,7 @@ public class StraumurResponseController : ControllerBase
     readonly IOrderPayments _payments;
     readonly IOrderService _legacyOrders;
     readonly IMailService _mailSvc;
+    readonly IConfiguration? _configuration;
 
     /// <summary>
     /// ctor
@@ -32,13 +34,15 @@ public class StraumurResponseController : ControllerBase
         PaymentsConfiguration settings,
         IOrderPayments payments,
         IOrderService legacyOrders,
-        IMailService mailSvc)
+        IMailService mailSvc,
+        IConfiguration? configuration = null)
     {
         _logger = logger;
         _settings = settings;
         _payments = payments;
         _legacyOrders = legacyOrders;
         _mailSvc = mailSvc;
+        _configuration = configuration;
     }
 
     /// <summary>
@@ -101,9 +105,7 @@ public class StraumurResponseController : ControllerBase
                 return StatusCode(500);
             }
 
-            var calculatedSignature = StraumurResponseHelper.GetHmacSignature(straumurSettings.HmacKey, straumurResp);
-
-            if (!PaymentRowGuard.SignatureEquals(straumurResp.HmacSignature, calculatedSignature, ignoreCase: false))
+            if (!HasValidSignature(payment, straumurSettings, straumurResp))
             {
                 _logger.LogError(
                     "Straumur Payment Response - Failed signature verification. " + PaymentLog.Template,
@@ -182,6 +184,39 @@ public class StraumurResponseController : ControllerBase
         }
     }
 
+    // A later event (e.g. a refund) can be signed after the webhook key has rotated.
+    // Only use the current key for the same provider and configuration as checkout.
+    bool HasValidSignature(OrderPayment payment, StraumurSettings stored, Response response)
+    {
+        if (MatchesSignature(response, stored.HmacKey))
+            return true;
+
+        if (_configuration == null || !payment.BelongsTo(Payment._ppNodeName))
+            return false;
+
+        var settings = payment.GetPaymentSettings();
+        if (settings == null)
+            return false;
+
+        var alias = string.IsNullOrEmpty(settings.ConfigurationKey) ? Payment._ppNodeName : settings.ConfigurationKey;
+        var section = _configuration.GetSection($"Ekom:Payments:{alias}");
+        var terminal = section["terminalIdentifier"];
+        if (!string.IsNullOrEmpty(terminal) && !string.Equals(terminal, stored.TerminalIdentifier, StringComparison.Ordinal))
+            return false;
+
+        var key = section["hmacKey"];
+        return !string.Equals(key, stored.HmacKey, StringComparison.OrdinalIgnoreCase) && MatchesSignature(response, key);
+    }
+
+    static bool MatchesSignature(Response response, string? key)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length % 2 != 0 || !key.All(Uri.IsHexDigit))
+            return false;
+
+        var expected = StraumurResponseHelper.GetHmacSignature(key, response);
+        return PaymentRowGuard.SignatureEquals(response.HmacSignature, expected, ignoreCase: false);
+    }
+
     /// <summary>
     /// Translates a verified Straumur event into what is recorded on the order. Null when nothing is recorded.
     /// </summary>
@@ -236,10 +271,17 @@ public class StraumurResponseController : ControllerBase
                 return transaction with { IdempotencyKey = LegacyPaymentBridge.CaptureKey(payment.PaymentId) };
 
             case PaymentEvent.Refund:
-                // Straumur sends amounts in minor units.
-                return decimal.TryParse(response.Amount, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minorUnits) && minorUnits > 0
-                    ? transaction with { Type = PaymentTransactionType.Refunded, Amount = StraumurAmount.FromMinorUnits(minorUnits), Message = response.Reason }
-                    : null;
+                // Verify the original signed amount first. Ekom stores the magnitude of a refund.
+                if (!decimal.TryParse(response.Amount, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minorUnits)
+                    || minorUnits == 0)
+                    return null;
+
+                return transaction with
+                {
+                    Type = PaymentTransactionType.Refunded,
+                    Amount = StraumurAmount.FromMinorUnits(Math.Abs(minorUnits)),
+                    Message = response.Reason,
+                };
 
             default:
                 return null;
