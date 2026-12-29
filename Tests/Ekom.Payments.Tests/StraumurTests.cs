@@ -1,7 +1,9 @@
 using Ekom.Models.Orders;
 using Ekom.Models.Payments;
 using Ekom.Payments.Straumur;
+using LinqToDB;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -122,7 +124,7 @@ public sealed class StraumurTests
         var controller = Controller(site, configuration);
 
         var rejected = await controller.Post(Event(payment.PaymentId, PaymentEvent.Authorization, key: otherKey));
-        Assert.Equal(500, Assert.IsType<StatusCodeResult>(rejected).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(rejected).StatusCode);
         Assert.Empty(site.Payments.Recorded);
         Assert.IsType<OkResult>(await controller.Post(Event(payment.PaymentId, PaymentEvent.Authorization, key: RotatedKey)));
         Assert.Equal(PaymentTransactionType.Authorized, Assert.Single(site.Payments.Recorded).Type);
@@ -144,7 +146,7 @@ public sealed class StraumurTests
         foreach (var id in new[] { payment.PaymentId, legacy.UniqueId })
         {
             var result = await controller.Post(Event(id, PaymentEvent.Authorization, key: RotatedKey));
-            Assert.Equal(500, Assert.IsType<StatusCodeResult>(result).StatusCode);
+            Assert.Equal(403, Assert.IsType<StatusCodeResult>(result).StatusCode);
         }
         Assert.Empty(site.Payments.Recorded);
     }
@@ -159,7 +161,7 @@ public sealed class StraumurTests
         using var configuration = new ConfigurationManager { ["Ekom:Payments:straumur:hmacKey"] = RotatedKey };
         var controller = Controller(site, configuration);
 
-        Assert.Equal(500, Assert.IsType<StatusCodeResult>(await controller.Post(refund)).StatusCode);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.Post(refund)).StatusCode);
         Assert.Empty(site.Payments.Recorded);
     }
 
@@ -248,10 +250,143 @@ public sealed class StraumurTests
         // Shares no settings with Straumur, apart from the name of the key
         var other = await site.Payments.CreateAsync(site.Settings(1990), "otherprovider", 1990m, new { HmacKey = "" });
 
-        Assert.IsNotType<OkResult>(await Controller(site).Post(Event(keyless.PaymentId, PaymentEvent.Authorization, key: "")));
-        Assert.IsType<NotFoundResult>(await Controller(site).Post(Event(other.PaymentId, PaymentEvent.Authorization, key: "")));
-        Assert.IsType<NotFoundResult>(await Controller(site).Post(Event(Guid.NewGuid(), PaymentEvent.Authorization)));
+        foreach (var id in new[] { keyless.PaymentId, other.PaymentId, Guid.NewGuid() })
+        {
+            var result = await Controller(site).Post(Event(id, PaymentEvent.Authorization));
+            Assert.Equal(503, Assert.IsType<StatusCodeResult>(result).StatusCode);
+        }
         Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task VerifiedMissingPaymentIsSavedOnceAcrossRetriesWithoutCompletingAnOrder()
+    {
+        var site = new ProviderTestSite();
+        using var database = new WebhookDatabase();
+        using var config = new ConfigurationManager { ["Ekom:Payments:straumur:hmacKey"] = Key };
+        var id = Guid.NewGuid();
+        var response = Event(id, PaymentEvent.Authorization);
+        var logger = new AlertLogger();
+        var controller = ProviderTestSite.WithRequest(new StraumurResponseController(
+            logger, site.Configuration, site.Payments, site.LegacyOrders, site, config, database));
+
+        Assert.IsType<OkResult>(await controller.Post(response));
+        Assert.IsType<OkResult>(await Controller(site, config, database).Post(response));
+
+        using var db = database.GetDatabase();
+        var saved = Assert.Single(db.GetTable<UnmatchedWebhook>().ToList());
+        Assert.Equal(id, saved.PaymentId);
+        Assert.Equal(response.PayfacReference, saved.PayfacReference);
+        Assert.Equal(response.CheckoutReference, saved.CheckoutReference);
+        Assert.Equal("Authorization", saved.EventType);
+        Assert.Equal("199000", saved.AmountMinorUnits);
+        Assert.Equal("ISK", saved.Currency);
+        Assert.Equal("true", saved.Success);
+        Assert.NotEqual(default, saved.ReceivedUtc);
+        Assert.Contains(logger.Messages, line => line.Contains(id.ToString()) && line.Contains(response.PayfacReference));
+        var output = JsonSerializer.Serialize(saved) + string.Join(" ", logger.Messages);
+        foreach (var secret in new[] { response.HmacSignature, response.AdditionalData.Token!, response.Reason!, Key })
+            Assert.DoesNotContain(secret, output);
+        Assert.Empty(site.Payments.Payments);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task VerifiedForeignReferencesNeverModifyOrImportOtherProvidersPayments()
+    {
+        var site = new ProviderTestSite();
+        using var database = new WebhookDatabase();
+        using var config = new ConfigurationManager { ["Ekom:Payments:straumur:hmacKey"] = Key };
+        var controller = Controller(site, config, database);
+        var other = await site.Payments.CreateAsync(site.Settings(1990), "other", 1990m, new { HmacKey = RotatedKey });
+        var legacy = site.AddLegacyPayment(1990, new { HmacKey = RotatedKey }, "other");
+        legacy.Paid = true;
+
+        Assert.IsType<OkResult>(await controller.Post(Event(other.PaymentId, PaymentEvent.Authorization)));
+        Assert.IsType<OkResult>(await controller.Post(Event(legacy.UniqueId, PaymentEvent.Authorization, payfacReference: "other-2")));
+        Assert.IsType<OkResult>(await controller.Post(Event(Guid.Empty, PaymentEvent.Refund,
+            merchantReference: "payment-link", payfacReference: "refund-1", amount: "-199000")));
+
+        using var db = database.GetDatabase();
+        var saved = db.GetTable<UnmatchedWebhook>().ToList();
+        Assert.Equal(3, saved.Count);
+        Assert.Contains(saved, x => x.PaymentId == null && x.AmountMinorUnits == "-199000");
+        Assert.Same(other, Assert.Single(site.Payments.Payments));
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task WrongSignatureCannotSaveAnUnmatchedEventOrImportAPaidLegacyRow()
+    {
+        var site = new ProviderTestSite();
+        using var database = new WebhookDatabase();
+        using var config = new ConfigurationManager
+        {
+            ["Ekom:Payments:straumur:hmacKey"] = Key,
+            ["Ekom:Payments:other:hmacKey"] = RotatedKey,
+        };
+        var controller = Controller(site, config, database);
+        var legacy = site.AddLegacyPayment(1990, new StraumurSettings { HmacKey = Key }, "straumur");
+        legacy.Paid = true;
+        foreach (var reference in new[] { "payment-link", Guid.NewGuid().ToString(), legacy.UniqueId.ToString() })
+        {
+            var response = Event(Guid.Empty, PaymentEvent.Authorization, merchantReference: reference, key: RotatedKey);
+            Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.Post(response)).StatusCode);
+        }
+        Assert.False(database.Opened);
+        Assert.Empty(site.Payments.Payments);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task FailedStorageAndConflictingDeliveriesAreNotAcknowledged()
+    {
+        var site = new ProviderTestSite();
+        using var config = new ConfigurationManager { ["Ekom:Payments:straumur:hmacKey"] = Key };
+        using var database = new WebhookDatabase();
+        var controller = Controller(site, config, database);
+        var id = Guid.NewGuid();
+        var response = Event(id, PaymentEvent.Authorization);
+        database.Unavailable = true;
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(await controller.Post(response)).StatusCode);
+        database.Unavailable = false;
+        Assert.IsType<OkResult>(await controller.Post(response));
+        var conflict = Event(id, PaymentEvent.Authorization, amount: "200000");
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(await controller.Post(conflict)).StatusCode);
+        using var db = database.GetDatabase();
+        Assert.Equal(response.Amount, Assert.Single(db.GetTable<UnmatchedWebhook>().ToList()).AmountMinorUnits);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    sealed class WebhookDatabase : IDatabaseFactory, IDisposable
+    {
+        readonly string path = Path.Combine(Path.GetTempPath(), $"straumur-{Guid.NewGuid():N}.sqlite");
+        public bool Unavailable { get; set; }
+        public bool Opened { get; private set; }
+        public DbContext GetDatabase()
+        {
+            Opened = true;
+            if (Unavailable) throw new TimeoutException();
+            return new DbContext(ProviderName.SQLiteMS, $"Data Source={path};Pooling=False");
+        }
+        public SqlConnection GetSqlConnection() => throw new NotSupportedException();
+        public void Dispose() => File.Delete(path);
+    }
+
+    [Fact]
+    public async Task StampedLegacyPaymentCanStillBeVerifiedWithItsOwnRotatedKeyBeforeImport()
+    {
+        var site = new ProviderTestSite();
+        var legacy = site.AddLegacyPayment(1990, new StraumurSettings { HmacKey = Key, TerminalIdentifier = "shop" }, "straumur");
+        using var config = new ConfigurationManager
+        {
+            ["Ekom:Payments:straumur:terminalIdentifier"] = "shop",
+            ["Ekom:Payments:straumur:hmacKey"] = RotatedKey,
+        };
+        var response = Event(legacy.UniqueId, PaymentEvent.Authorization, key: RotatedKey);
+
+        Assert.IsType<OkResult>(await Controller(site, config).Post(response));
+        Assert.Single(site.Payments.Captures(legacy.UniqueId));
     }
 
     [Fact]
@@ -455,8 +590,8 @@ public sealed class StraumurTests
         var controller = ProviderTestSite.WithRequest(new StraumurResponseController(
             logger, site.Configuration, site.Payments, site.LegacyOrders, site));
 
-        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => controller.Post(
-            Event(paymentId, PaymentEvent.Authorization, merchantReference: reference))));
+        var result = await controller.Post(Event(paymentId, PaymentEvent.Authorization, merchantReference: reference));
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(result).StatusCode);
 
         var mail = Assert.Single(site.SentMail);
         Assert.Contains("Order IS0001 (unverified reference)", mail.Subject);
@@ -475,8 +610,8 @@ public sealed class StraumurTests
         var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
         site.Payments.RecordFailures.Enqueue(new TimeoutException());
         var reference = StraumurMerchantReference.Create("WRONG", Guid.NewGuid(), payment.PaymentId);
-        await Assert.ThrowsAsync<TimeoutException>(() => Controller(site).Post(
-            Event(payment.PaymentId, PaymentEvent.Authorization, merchantReference: reference)));
+        var result = await Controller(site).Post(Event(payment.PaymentId, PaymentEvent.Authorization, merchantReference: reference));
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(result).StatusCode);
         var mail = Assert.Single(site.SentMail);
         Assert.Contains("Order IS0001", mail.Subject);
         Assert.DoesNotContain("WRONG", mail.Subject);
@@ -490,7 +625,8 @@ public sealed class StraumurTests
         site.Configuration.SendEmailAlerts = true;
         site.LegacyOrders.LookupFailure = new TimeoutException();
         var id = Guid.NewGuid();
-        await Assert.ThrowsAsync<TimeoutException>(() => Controller(site).Post(Event(id, PaymentEvent.Authorization)));
+        var result = await Controller(site).Post(Event(id, PaymentEvent.Authorization));
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(result).StatusCode);
         var mail = Assert.Single(site.SentMail);
         Assert.Contains("Order unknown", mail.Subject);
         Assert.Contains(id.ToString(), mail.Subject);
@@ -553,9 +689,10 @@ public sealed class StraumurTests
     static Task<OrderPayment> CreateAsync(ProviderTestSite site, StraumurSettings settings)
         => site.Payments.CreateAsync(site.Settings(1990), StraumurPayment._ppNodeName, 1990m, settings);
 
-    static StraumurResponseController Controller(ProviderTestSite site, IConfiguration? configuration = null)
+    static StraumurResponseController Controller(ProviderTestSite site, IConfiguration? configuration = null,
+        IDatabaseFactory? database = null)
         => ProviderTestSite.WithRequest(new StraumurResponseController(
-            NullLogger<StraumurResponseController>.Instance, site.Configuration, site.Payments, site.LegacyOrders, site, configuration));
+            NullLogger<StraumurResponseController>.Instance, site.Configuration, site.Payments, site.LegacyOrders, site, configuration, database));
 
     static StraumurResponse Event(Guid paymentId, PaymentEvent eventType, string success = "true", string? reason = "383528:1111:03/2030",
         string payfacReference = "payfac-1", string amount = "199000", string? merchantReference = null, string key = Key,

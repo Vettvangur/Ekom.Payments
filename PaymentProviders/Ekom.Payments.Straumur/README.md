@@ -40,6 +40,32 @@ controller verifies the amount exactly as received and records its absolute
 value in currency units. A repeated delivery with the same refund reference
 counts once.
 
+## Unmatched webhooks
+
+Straumur may send events for other sales channels on the same contract. A
+checkout can also be missing after a migration. [Repeated delivery failures](https://docs.straumur.is/release-notes/2026/10/15/failing-webhooks)
+can disable the whole webhook even while new payments are succeeding.
+
+If a reference has no payment ID, neither payment table has that ID, or the
+payment belongs to another provider, the callback verifies the signature with
+`Ekom:Payments:straumur:hmacKey`. Configure this key for the receiving webhook.
+Without a matching checkout there is no trusted shop alias, so the controller
+does not try other shops' keys. Matched payments keep the checks described above.
+
+A verified unmatched event returns HTTP 200 after the provider saves a receipt
+in `EkomStraumurUnmatchedWebhooks`. The first such event creates the table in the
+payments database, which requires table creation permission. A repeated delivery
+with the same `PayfacReference` and receipt fields returns 200 without another row.
+A conflicting receipt or unavailable storage returns 503. Missing configuration
+returns 503 and an invalid signature returns 403.
+
+Monitor the **Unmatched webhook saved for review** warning. Look up the
+`PayfacReference` in Straumur and reconcile the payment and any later refunds
+before taking action. Receipts include the payment ID when available, checkout
+reference, reported event type, signed amount in minor units, currency, success
+flag and UTC receipt time. They exclude the raw payload, card data, reason,
+signature and token. Saving a receipt never changes an order or replays a payment.
+
 ## Deployment
 
 Straumur requires **Ekom.Payments.Core 1.1.6 or later**, which includes the exact
