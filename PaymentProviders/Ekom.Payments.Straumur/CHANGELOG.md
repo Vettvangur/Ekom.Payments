@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.7](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.6...Ekom.Payments.Straumur-v1.1.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* **straumur:** acknowledge verified unmatched webhooks after saving them for review ([#156](https://github.com/Vettvangur/Ekom.Payments/issues/156)) ([21c5932](https://github.com/Vettvangur/Ekom.Payments/commit/21c5932b86ab4a05648f9bed96781a9752105d11))
+
 ## [1.1.6](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.5...Ekom.Payments.Straumur-v1.1.6) (2026-12-29)
 
 
