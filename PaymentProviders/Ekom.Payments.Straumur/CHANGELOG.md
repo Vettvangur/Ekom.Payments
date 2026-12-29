@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.6](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.5...Ekom.Payments.Straumur-v1.1.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* **straumur:** handle webhook key rotation and negative refund amounts ([16b6885](https://github.com/Vettvangur/Ekom.Payments/commit/16b6885732c473114b52be1d98628927ee86ebe0))
+* **straumur:** handle webhook key rotation and negative refund amounts ([c02caca](https://github.com/Vettvangur/Ekom.Payments/commit/c02caca20a10a8b064e2ba44896e81d43fdb2de5))
+
 ## [1.1.5](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v1.1.4...Ekom.Payments.Straumur-v1.1.5) (2026-12-16)
 
 
