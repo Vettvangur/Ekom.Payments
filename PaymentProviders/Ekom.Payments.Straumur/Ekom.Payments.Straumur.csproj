@@ -14,7 +14,8 @@
         <Authors>Vettvangur</Authors>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/Vettvangur/Ekom.Payments</PackageProjectUrl>
-        <PackageIcon>images\VV_Logo.png</PackageIcon>
+        <PackageIcon>images/VV_Logo.png</PackageIcon>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
         <Description>Ekom Payments Straumur - Vettvangur E-Commerce solution</Description>
         <PackageReleaseNotes/>
         <Copyright>Copyright 2022</Copyright>
@@ -46,8 +47,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- Package icon -->
-        <None Include="..\..\VV_Logo.png" Pack="true" PackagePath="images\"/>
+        <None Include="../../VV_Logo.png" Pack="true" PackagePath="images/VV_Logo.png"/>
+        <None Update="README.md" Pack="true" PackagePath="README.md"/>
     </ItemGroup>
 
     <ItemGroup>
