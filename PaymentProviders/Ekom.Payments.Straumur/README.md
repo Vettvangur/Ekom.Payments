@@ -22,6 +22,24 @@ order identification. Search the payment ID in `Straumur Payment Request` logs,
 which contain `OrderNumber`, `OrderUniqueId` and `PaymentId` together. This change
 cannot add order details to references already sent to Straumur.
 
+## Webhook key rotation and refunds
+
+The controller checks the key saved at checkout first. If verification fails for
+a payment identified as Straumur, it also checks the current webhook HMAC key
+under `Ekom:Payments:straumur:hmacKey`. A payment with a custom `ConfigurationKey`
+uses that section instead of `straumur`. If the section specifies a
+`terminalIdentifier`, it must match the terminal saved at checkout.
+
+Use a separate configuration section for each independent webhook key. After a
+rotation, make sure the application has loaded the new value. The callback never
+rewrites the checkout settings. Legacy payments without a provider stamp can
+only use their stored key.
+
+Straumur can send positive or negative refund amounts in minor units. The
+controller verifies the amount exactly as received and records its absolute
+value in currency units. A repeated delivery with the same refund reference
+counts once.
+
 ## Deployment
 
 Straumur requires **Ekom.Payments.Core 1.1.6 or later**, which includes the exact

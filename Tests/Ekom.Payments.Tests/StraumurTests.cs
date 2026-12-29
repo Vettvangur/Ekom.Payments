@@ -22,6 +22,7 @@ namespace Ekom.Payments.Tests;
 /// </summary>
 public sealed class StraumurTests
 {
+    const string RotatedKey = "0123456789abcdef0123456789abcdef";
     const string Key = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
     [Fact]
@@ -73,14 +74,121 @@ public sealed class StraumurTests
     }
 
     [Fact]
-    public async Task RefundMadeAtStraumurIsRecordedWithItsAmount()
+    public async Task NegativeRefundAfterKeyRotationIsRecordedOnceAsAPositivePartialRefund()
+    {
+        var site = new ProviderTestSite();
+        var payment = await site.Payments.CreateAsync(site.Settings(37215), StraumurPayment._ppNodeName,
+            37215m, new StraumurSettings { HmacKey = Key, TerminalIdentifier = "shop" });
+        using var configuration = new ConfigurationManager
+        {
+            ["Ekom:Payments:straumur:terminalIdentifier"] = "shop",
+            ["Ekom:Payments:straumur:hmacKey"] = RotatedKey,
+        };
+        var controller = Controller(site, configuration);
+        Assert.IsType<OkResult>(await controller.Post(Event(payment.PaymentId, PaymentEvent.Authorization, amount: "3721500")));
+
+        var refund = Event(payment.PaymentId, PaymentEvent.Refund, reason: "", payfacReference: "refund-1",
+            amount: "-447700", merchantReference: StraumurMerchantReference.Create(payment.OrderNumber, site.OrderId, payment.PaymentId),
+            key: RotatedKey);
+        Assert.IsType<OkResult>(await controller.Post(refund));
+        Assert.IsType<OkResult>(await controller.Post(refund));
+
+        Assert.Equal(2, site.Payments.Recorded.Count);
+        var recorded = site.Payments.Recorded[1];
+        Assert.Equal(PaymentTransactionType.Refunded, recorded.Type);
+        Assert.Equal(4477m, recorded.Amount);
+        Assert.Equal("refund-1", recorded.TransactionId);
+        Assert.Contains("-447700", recorded.RawData, StringComparison.Ordinal);
+        Assert.DoesNotContain(refund.HmacSignature, recorded.RawData, StringComparison.Ordinal);
+        var rows = site.Payments.Recorded.Select(t => new OrderPaymentTransaction
+            { Type = t.Type, Amount = Assert.IsType<decimal>(t.Amount) });
+        Assert.Equal(PaymentStatus.PartiallyRefunded, PaymentStatusCalculator.Calculate(rows, payment.Amount));
+    }
+
+    [Fact]
+    public async Task RotationRespectsTheConfiguredShopAndKeepsDelayedCapture()
+    {
+        var site = new ProviderTestSite();
+        var settings = site.Settings(1990);
+        settings.ConfigurationKey = "secondShop";
+        var payment = await site.Payments.CreateAsync(settings, StraumurPayment._ppNodeName, 1990m,
+            new StraumurSettings { HmacKey = Key, UseDelayedCapture = true });
+        const string otherKey = "00112233445566778899aabbccddeeff";
+        using var configuration = new ConfigurationManager
+        {
+            ["Ekom:Payments:straumur:hmacKey"] = otherKey,
+            ["Ekom:Payments:secondShop:hmacKey"] = RotatedKey,
+        };
+        var controller = Controller(site, configuration);
+
+        var rejected = await controller.Post(Event(payment.PaymentId, PaymentEvent.Authorization, key: otherKey));
+        Assert.Equal(500, Assert.IsType<StatusCodeResult>(rejected).StatusCode);
+        Assert.Empty(site.Payments.Recorded);
+        Assert.IsType<OkResult>(await controller.Post(Event(payment.PaymentId, PaymentEvent.Authorization, key: RotatedKey)));
+        Assert.Equal(PaymentTransactionType.Authorized, Assert.Single(site.Payments.Recorded).Type);
+    }
+
+    [Fact]
+    public async Task CurrentKeyCannotVerifyAnotherTerminalOrAnUnstampedLegacyPayment()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key, TerminalIdentifier = "other" });
+        var legacy = site.AddLegacyPayment(1990, new StraumurSettings { HmacKey = Key, TerminalIdentifier = "shop" }, null);
+        using var configuration = new ConfigurationManager
+        {
+            ["Ekom:Payments:straumur:terminalIdentifier"] = "shop",
+            ["Ekom:Payments:straumur:hmacKey"] = RotatedKey,
+        };
+        var controller = Controller(site, configuration);
+
+        foreach (var id in new[] { payment.PaymentId, legacy.UniqueId })
+        {
+            var result = await controller.Post(Event(id, PaymentEvent.Authorization, key: RotatedKey));
+            Assert.Equal(500, Assert.IsType<StatusCodeResult>(result).StatusCode);
+        }
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Fact]
+    public async Task RefundSignIsPartOfTheSignature()
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
+        var refund = Event(payment.PaymentId, PaymentEvent.Refund, amount: "50000", key: RotatedKey);
+        refund.Amount = "-50000";
+        using var configuration = new ConfigurationManager { ["Ekom:Payments:straumur:hmacKey"] = RotatedKey };
+        var controller = Controller(site, configuration);
+
+        Assert.Equal(500, Assert.IsType<StatusCodeResult>(await controller.Post(refund)).StatusCode);
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Theory]
+    [InlineData("0", "true")]
+    [InlineData("-0", "true")]
+    [InlineData("-12.34", "true")]
+    [InlineData("-50000", "false")]
+    public async Task InvalidOrUnsuccessfulRefundRecordsNothing(string amount, string success)
+    {
+        var site = new ProviderTestSite();
+        var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
+        var refund = Event(payment.PaymentId, PaymentEvent.Refund, amount: amount, success: success);
+
+        Assert.IsType<OkResult>(await Controller(site).Post(refund));
+        Assert.Empty(site.Payments.Recorded);
+    }
+
+    [Theory]
+    [InlineData("50000")]
+    [InlineData("-50000")]
+    public async Task RefundMadeAtStraumurIsRecordedWithItsAmount(string amount)
     {
         var site = new ProviderTestSite();
         var payment = await CreateAsync(site, new StraumurSettings { HmacKey = Key });
         await Controller(site).Post(Event(payment.PaymentId, PaymentEvent.Authorization));
 
         Assert.IsType<OkResult>(await Controller(site).Post(
-            Event(payment.PaymentId, PaymentEvent.Refund, payfacReference: "refund-1", amount: "50000")));
+            Event(payment.PaymentId, PaymentEvent.Refund, payfacReference: "refund-1", amount: amount)));
 
         var refund = site.Payments.Recorded[^1];
         Assert.Equal(PaymentTransactionType.Refunded, refund.Type);
@@ -445,8 +553,9 @@ public sealed class StraumurTests
     static Task<OrderPayment> CreateAsync(ProviderTestSite site, StraumurSettings settings)
         => site.Payments.CreateAsync(site.Settings(1990), StraumurPayment._ppNodeName, 1990m, settings);
 
-    static StraumurResponseController Controller(ProviderTestSite site) => ProviderTestSite.WithRequest(new StraumurResponseController(
-        NullLogger<StraumurResponseController>.Instance, site.Configuration, site.Payments, site.LegacyOrders, site));
+    static StraumurResponseController Controller(ProviderTestSite site, IConfiguration? configuration = null)
+        => ProviderTestSite.WithRequest(new StraumurResponseController(
+            NullLogger<StraumurResponseController>.Instance, site.Configuration, site.Payments, site.LegacyOrders, site, configuration));
 
     static StraumurResponse Event(Guid paymentId, PaymentEvent eventType, string success = "true", string? reason = "383528:1111:03/2030",
         string payfacReference = "payfac-1", string amount = "199000", string? merchantReference = null, string key = Key,
