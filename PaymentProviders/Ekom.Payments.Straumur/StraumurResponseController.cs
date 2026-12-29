@@ -1,9 +1,8 @@
-using Ekom.Payments.Helpers;
 using Ekom.Payments.Providers;
 using LinqToDB;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using System.Net;
@@ -23,6 +22,7 @@ public class StraumurResponseController : ControllerBase
     readonly IOrderService _orderService;
     readonly IDatabaseFactory _dbFac;
     readonly IMailService _mailSvc;
+    readonly IConfiguration? _configuration;
 
     /// <summary>
     /// ctor
@@ -32,13 +32,15 @@ public class StraumurResponseController : ControllerBase
         PaymentsConfiguration settings,
         IOrderService orderService,
         IDatabaseFactory dbFac,
-        IMailService mailSvc)
+        IMailService mailSvc,
+        IConfiguration? configuration = null)
     {
         _logger = logger;
         _settings = settings;
         _orderService = orderService;
         _dbFac = dbFac;
         _mailSvc = mailSvc;
+        _configuration = configuration;
     }
 
     /// <summary>
@@ -52,8 +54,6 @@ public class StraumurResponseController : ControllerBase
     public async Task<IActionResult> Post([FromBody]Response straumurResp)
     {
         _logger.LogInformation("Straumur Payment Response - Start");
-
-        _logger.LogDebug(JsonConvert.SerializeObject(straumurResp));
 
         if (straumurResp != null && ModelState.IsValid)
         {
@@ -81,7 +81,7 @@ public class StraumurResponseController : ControllerBase
                     orderId = newOrderId;
                 }
 
-                if (straumurResp.Success == "false")
+                if (!string.Equals(straumurResp.Success, "true", StringComparison.OrdinalIgnoreCase))
                 {
                     return Ok("Payment not Valid");
                 }
@@ -131,12 +131,12 @@ public class StraumurResponseController : ControllerBase
                     return Ok("Payment Authorizated");
                 }
 
-                var hmacKey = straumurSettings.HmacKey;
-                var calculatedSignature = StraumurResponseHelper.GetHmacSignature(hmacKey, straumurResp);
-
-                if (PaymentRowGuard.SignatureEquals(straumurResp.HmacSignature, calculatedSignature, ignoreCase: false))
+                if (HasValidSignature(order, paymentSettings, straumurSettings, straumurResp))
                 {
                     _logger.LogInformation("Straumur Payment Response - DigitalSignatureResponse Verified");
+
+                    if (straumurResp.AdditionalData.EventType == PaymentEvent.Refund)
+                        return await RecordRefundAsync(order, paymentSettings.Currency, straumurResp).ConfigureAwait(false);
 
                     if (straumurResp.AdditionalData.EventType is not (PaymentEvent.Authorization or PaymentEvent.Capture or PaymentEvent.Tokenization))
                         return Ok();
@@ -201,8 +201,6 @@ public class StraumurResponseController : ControllerBase
                         OrderStatus = order,
                     });
 
-                    var cancelUrl = PaymentsUriHelper.EnsureFullUri(paymentSettings.CancelUrl, Request);
-
                     return StatusCode(500);
                 }
             }
@@ -220,7 +218,7 @@ public class StraumurResponseController : ControllerBase
                     await _mailSvc.SendAsync(new System.Net.Mail.MailMessage
                     {
                         Subject = "Straumur Payment Response - Failed. " + straumurResp.MerchantReference,
-                        Body = $"<p>Straumur Payment Response - Failed<p><br />{HttpContext.Request.GetDisplayUrl()}<br />" + ex.ToString() + "<br><br> " + JsonConvert.SerializeObject(straumurResp),
+                        Body = $"<p>Straumur Payment Response - Failed</p><pre>{WebUtility.HtmlEncode(HttpContext.Request.GetDisplayUrl() + "\n" + ex)}</pre>",
                         IsBodyHtml = true,
                     });
                 }
@@ -232,5 +230,49 @@ public class StraumurResponseController : ControllerBase
         _logger.LogDebug(JsonConvert.SerializeObject(ModelState));
 
         return BadRequest();
+    }
+
+    async Task<IActionResult> RecordRefundAsync(OrderStatus order, string currency, Response response)
+    {
+        if (!order.Paid || StraumurRefund.TryCreate(response, currency) is not { } refund)
+        {
+            _logger.LogWarning("Straumur Payment Response - Ignored refund for unpaid order or invalid refund details. Order ID: {OrderId}", order.UniqueId);
+            return Ok();
+        }
+
+        if (await refund.TryRecordAsync(_dbFac, order.UniqueId).ConfigureAwait(false))
+            return Ok();
+
+        _logger.LogError("Straumur Payment Response - Missing payment details for refund. Order ID: {OrderId}", order.UniqueId);
+        return StatusCode(500);
+    }
+
+    bool HasValidSignature(OrderStatus order, PaymentSettings settings, StraumurSettings stored, Response response)
+    {
+        if (MatchesSignature(response, stored.HmacKey))
+            return true;
+
+        // BelongsTo also admits unstamped 0.2 rows. Only stamped Straumur payments may use a rotated key.
+        if (_configuration == null || !PaymentRowGuard.TryGetProvider(order, out var provider)
+            || !string.Equals(provider, Payment._ppNodeName, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var alias = string.IsNullOrEmpty(settings.ConfigurationKey) ? Payment._ppNodeName : settings.ConfigurationKey;
+        var section = _configuration.GetSection($"Ekom:Payments:{alias}");
+        var terminal = section["terminalIdentifier"] ?? section["terminalIdenitifer"];
+        if (!string.IsNullOrEmpty(terminal) && !string.Equals(terminal, stored.TerminalIdentifier, StringComparison.Ordinal))
+            return false;
+
+        var key = section["hmacKey"];
+        return !string.Equals(key, stored.HmacKey, StringComparison.OrdinalIgnoreCase) && MatchesSignature(response, key);
+    }
+
+    static bool MatchesSignature(Response response, string? key)
+    {
+        if (string.IsNullOrEmpty(key) || key.Length % 2 != 0 || !key.All(Uri.IsHexDigit))
+            return false;
+
+        var expected = StraumurResponseHelper.GetHmacSignature(key, response);
+        return PaymentRowGuard.SignatureEquals(response.HmacSignature, expected, ignoreCase: false);
     }
 }
