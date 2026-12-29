@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.101](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v0.2.100...Ekom.Payments.Straumur-v0.2.101) (2026-12-29)
+
+
+### Bug Fixes
+
+* **straumur:** handle refund webhooks and key rotation on Ekom 0.2 ([#154](https://github.com/Vettvangur/Ekom.Payments/issues/154)) ([54740c7](https://github.com/Vettvangur/Ekom.Payments/commit/54740c780a95e890c5931478463f40b082dc3c1f))
+
 ## [0.2.100](https://github.com/Vettvangur/Ekom.Payments/compare/Ekom.Payments.Straumur-v0.2.99...Ekom.Payments.Straumur-v0.2.100) (2026-12-07)
 
 - Retry verified checkout completion through a dedicated Core callback without replaying provider/global payment-success notifications. Claim payment acceptance and details atomically across concurrent requests.
