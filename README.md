@@ -53,6 +53,21 @@ Nothing else changes. The provider names stay `borgun` and `valitor`, and the ca
 
 `Ekom.Payments.Core` is a small library the gateway packages share. It is installed with them; you do not reference it yourself.
 
+### Standalone Umbraco 19 sites
+
+For a .NET 11 site that uses payment providers without the Ekom commerce package, use
+`Ekom.Payments.U19` **1.1.0** from a local build. It brings in `Ekom.Payments.AspNetCore`
+**1.1.0**, `Ekom.Payments.Core` **1.1.9**, and `Ekom.Core` **1.2.0**. Install your provider
+packages separately. The supported combinations tested here are Borgun **1.1.1** with
+Teya Consumer Loans **1.1.1**, and Teya **1.1.3** with Consumer Loans **1.1.1** and
+Teya Hosted Checkout **1.1.1**. Choose Borgun or Teya, since both use the `borgun` provider name.
+
+The adapter stores new payment attempts and outcomes in `EkomOrderPayments` and
+`EkomOrderPaymentTransactions` in the Umbraco database. It keeps the legacy tables
+available for callbacks for payments already in progress. Standalone applications that
+handle `Ekom.Payments.Events.SuccessAsync` still receive it after the first recorded capture.
+Applications already running full Ekom use its built-in payment integration.
+
 ## Get started
 
 1. Install the package for your gateway in the site project:

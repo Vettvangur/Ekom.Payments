@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+        <PackageScenario Condition="'$(PackageScenario)' == ''">MinLidan</PackageScenario>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Umbraco.Cms.Web.Common" Version="19.0.0" />
+        <PackageReference Include="Ekom.Payments.TeyaConsumerloans" Version="1.1.1" />
+        <PackageReference Include="Ekom.Payments.Borgun" Version="1.1.1" Condition="'$(PackageScenario)' != 'Current'" />
+        <PackageReference Include="Ekom.Payments.Teya" Version="1.1.3" Condition="'$(PackageScenario)' == 'Current'" />
+        <PackageReference Include="Ekom.Payments.Teya.Hosted.Checkout" Version="1.1.1" Condition="'$(PackageScenario)' == 'Current'" />
+        <PackageReference Include="Ekom.Payments.U19" Version="[1.0.0]" Condition="'$(PackageScenario)' == 'Baseline'" />
+        <PackageReference Include="Ekom.Payments.U19" Version="[1.1.0]" Condition="'$(PackageScenario)' != 'Baseline'" />
+    </ItemGroup>
+</Project>

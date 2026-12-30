@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../Standalone.Version.props" />
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Authors>Vettvangur</Authors>
+        <Description>Standalone ASP.NET Core integration for Ekom payment providers.</Description>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageProjectUrl>https://github.com/Vettvangur/Ekom.Payments</PackageProjectUrl>
+        <PackageIcon>images/Ekom_Logo.png</PackageIcon>
+        <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    </PropertyGroup>
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <PackageReference Include="Ekom.Payments.Core" Version="1.1.9" />
+        <InternalsVisibleTo Include="Ekom.Payments.U19" />
+        <None Include="../Ekom_Logo.png" Pack="true" PackagePath="images/" />
+    </ItemGroup>
+</Project>

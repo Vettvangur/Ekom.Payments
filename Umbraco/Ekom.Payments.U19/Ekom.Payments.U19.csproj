@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../Standalone.Version.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <DefineConstants>$(DefineConstants);UMBRACO_19</DefineConstants>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Authors>Vettvangur</Authors>
+        <Description>Standalone Ekom payment integration for Umbraco 19.</Description>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageProjectUrl>https://github.com/Vettvangur/Ekom.Payments</PackageProjectUrl>
+        <PackageIcon>images/Ekom_Logo.png</PackageIcon>
+        <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Umbraco.Cms.Core" Version="[19.0.0,20.0.0)" />
+        <PackageReference Include="Umbraco.Cms.Web.Common" Version="[19.0.0,20.0.0)" />
+        <ProjectReference Include="../../AspNetCore/Ekom.Payments.AspNetCore.csproj" />
+        <Compile Include="../Ekom.Payments.Umbraco.Shared/**/*.cs" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+        <None Include="../../Ekom_Logo.png" Pack="true" PackagePath="images/" />
+    </ItemGroup>
+</Project>
